@@ -1,11 +1,13 @@
-"""Typed Flowise v3.1.4 REST and SSE API client."""
+"""Typed Flowise v3.1 REST and SSE API client."""
 
 from __future__ import annotations
 
 import contextlib
+import ipaddress
 import json
 import mimetypes
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -17,6 +19,7 @@ from flowise_rag.config import Settings
 from flowise_rag.files import infer_loader_name, resolve_safe_file
 
 _BEARER_RE = re.compile(r"Bearer\s+\S+", re.IGNORECASE)
+_SSE_EOL_RE = re.compile(r"\r\n|\n|\r")
 _MIME_TYPES = {
     ".md": "text/markdown",
     ".txt": "text/plain",
@@ -110,6 +113,15 @@ def _enc(segment: str) -> str:
     return quote(cleaned, safe="")
 
 
+def is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def _parse_source_docs(raw: Any) -> list[SourceDocument]:
     if not isinstance(raw, list):
         return []
@@ -126,8 +138,36 @@ def _parse_source_docs(raw: Any) -> list[SourceDocument]:
     return docs
 
 
+def _parse_prediction(data: Any, session_id: str | None) -> PredictionResult:
+    data_dict = data if isinstance(data, dict) else {}
+    return PredictionResult(
+        text=str(data_dict.get("text") or ""),
+        source_documents=_parse_source_docs(data_dict.get("sourceDocuments")),
+        chat_id=data_dict.get("chatId"),
+        session_id=data_dict.get("sessionId") or session_id,
+    )
+
+
+def _iter_sse_lines(response: httpx.Response) -> Iterator[str]:
+    """Yield lines split only on CRLF, LF or CR, as SSE requires.
+
+    `httpx.Response.iter_lines` also splits on characters such as U+2028, which may
+    appear unescaped inside a JSON string.
+    """
+    buffer = ""
+    for text in response.iter_text():
+        buffer += text
+        # A trailing CR may be the first half of a CRLF, so keep it for the next chunk.
+        end = len(buffer) - buffer.endswith("\r")
+        *lines, rest = _SSE_EOL_RE.split(buffer[:end])
+        buffer = rest + buffer[end:]
+        yield from lines
+    if buffer:
+        yield from _SSE_EOL_RE.split(buffer)
+
+
 class FlowiseClient:
-    """Synchronous typed client for Flowise v3.1.4 REST & SSE APIs."""
+    """Synchronous typed client for Flowise v3.1 REST & SSE APIs."""
 
     def __init__(
         self,
@@ -142,6 +182,8 @@ class FlowiseClient:
             else httpx.Client(
                 base_url=settings.base_url,
                 timeout=httpx.Timeout(settings.timeout_seconds),
+                # A local server is never behind a proxy, so keep the API key out of HTTP_PROXY.
+                trust_env=not is_loopback(httpx.URL(settings.base_url).host),
             )
         )
 
@@ -204,6 +246,19 @@ class FlowiseClient:
         self._raise_for_response(response, endpoint)
         return response
 
+    def _parse_json(self, response: httpx.Response, endpoint: str) -> Any:
+        try:
+            return response.json()
+        except ValueError:
+            raise FlowiseAPIError(
+                status_code=response.status_code,
+                endpoint=endpoint,
+                detail="Expected JSON response body from Flowise API.",
+            ) from None
+
+    def _request_json(self, method: str, endpoint: str, **kwargs: Any) -> Any:
+        return self._parse_json(self._request(method, endpoint, **kwargs), endpoint)
+
     def ping(self) -> str:
         """GET /api/v1/ping — verify Flowise server is reachable."""
         resp = self._request("GET", "/api/v1/ping")
@@ -222,7 +277,7 @@ class FlowiseClient:
 
     def list_document_stores(self) -> list[DocumentStoreSummary]:
         """GET /api/v1/document-store/store — list all Document Stores."""
-        data = self._request("GET", "/api/v1/document-store/store").json()
+        data = self._request_json("GET", "/api/v1/document-store/store")
         if not isinstance(data, list):
             return []
         return [self._parse_store(item) for item in data if isinstance(item, dict)]
@@ -230,7 +285,7 @@ class FlowiseClient:
     def get_document_store(self, store_id: str) -> DocumentStoreSummary:
         """GET /api/v1/document-store/store/{storeId} — inspect one Document Store."""
         endpoint = f"/api/v1/document-store/store/{_enc(store_id)}"
-        data = self._request("GET", endpoint).json()
+        data = self._request_json("GET", endpoint)
         return self._parse_store(data if isinstance(data, dict) else {})
 
     def upsert_document_files(
@@ -244,7 +299,13 @@ class FlowiseClient:
         chunk_size: int = 500,
         chunk_overlap: int = 80,
     ) -> UpsertResult:
-        """POST /api/v1/document-store/upsert/{storeId} — safe multipart upload & upsert."""
+        """POST /api/v1/document-store/upsert/{storeId} — safe multipart upload & upsert.
+
+        Pass the `doc_id` of a loader in a store configured in the Flowise UI: Flowise reads
+        the Embeddings and Vector Store settings through it and rejects the call without it.
+        With `replace_existing=False` the files become a new loader. A Faiss index is
+        rewritten by each upsert, so afterwards it holds only that loader's chunks.
+        """
         if not file_paths:
             raise ValueError("file_paths must contain at least one file.")
         if chunk_size <= 0 or chunk_overlap < 0 or chunk_overlap >= chunk_size:
@@ -291,9 +352,9 @@ class FlowiseClient:
                 multipart_files.append(
                     ("files", (path.name, fh, mime or "application/octet-stream"))
                 )
-            payload = self._request(
+            payload = self._request_json(
                 "POST", endpoint, data=form_data, files=multipart_files
-            ).json()
+            )
 
         payload_dict = payload if isinstance(payload, dict) else {}
         return UpsertResult(
@@ -312,7 +373,7 @@ class FlowiseClient:
     def refresh_document_store(self, store_id: str) -> UpsertResult:
         """POST /api/v1/document-store/refresh/{storeId} — re-sync an existing Document Store."""
         endpoint = f"/api/v1/document-store/refresh/{_enc(store_id)}"
-        payload = self._request("POST", endpoint, json={}).json()
+        payload = self._request_json("POST", endpoint, json={})
         if isinstance(payload, list):
             items = [item for item in payload if isinstance(item, dict)]
             return UpsertResult(
@@ -357,7 +418,7 @@ class FlowiseClient:
         endpoint = (
             f"/api/v1/document-store/chunks/{_enc(store_id)}/{_enc(file_id)}/{page_no}"
         )
-        data = self._request("GET", endpoint).json()
+        data = self._request_json("GET", endpoint)
         data_dict = data if isinstance(data, dict) else {}
         raw_chunks = data_dict.get("chunks") or []
         chunks = [
@@ -381,9 +442,9 @@ class FlowiseClient:
         body: dict[str, Any] = {"storeId": store_id.strip(), "query": query.strip()}
         if inputs:
             body["inputs"] = inputs
-        data = self._request(
+        data = self._request_json(
             "POST", "/api/v1/document-store/vectorstore/query", json=body
-        ).json()
+        )
         data_dict = data if isinstance(data, dict) else {}
         return VectorQueryResult(
             time_taken_ms=int(data_dict.get("timeTaken") or 0),
@@ -392,7 +453,7 @@ class FlowiseClient:
 
     def list_chatflows(self) -> list[ChatflowSummary]:
         """GET /api/v1/chatflows — list available Chatflows/Agentflows."""
-        data = self._request("GET", "/api/v1/chatflows").json()
+        data = self._request_json("GET", "/api/v1/chatflows")
         if not isinstance(data, list):
             return []
         return [
@@ -442,14 +503,8 @@ class FlowiseClient:
         body = self._prediction_body(
             question, session_id, override_config, return_source_documents, streaming=False
         )
-        data = self._request("POST", endpoint, json=body).json()
-        data_dict = data if isinstance(data, dict) else {}
-        return PredictionResult(
-            text=str(data_dict.get("text") or ""),
-            source_documents=_parse_source_docs(data_dict.get("sourceDocuments")),
-            chat_id=data_dict.get("chatId"),
-            session_id=data_dict.get("sessionId") or session_id,
-        )
+        data = self._request_json("POST", endpoint, json=body)
+        return _parse_prediction(data, session_id)
 
     def predict_stream(
         self,
@@ -460,7 +515,11 @@ class FlowiseClient:
         return_source_documents: bool = True,
         on_token: Callable[[str], None] | None = None,
     ) -> PredictionResult:
-        """POST /api/v1/prediction/{chatflowId} with streaming=true (Flowise SSE format)."""
+        """POST /api/v1/prediction/{chatflowId} with streaming=true (Flowise SSE format).
+
+        Flowise answers with plain JSON when the chatflow cannot stream (for example when
+        post-processing is enabled); `on_token` then receives the whole answer at once.
+        """
         endpoint = f"/api/v1/prediction/{_enc(chatflow_id)}"
         body = self._prediction_body(
             question, session_id, override_config, return_source_documents, streaming=True
@@ -474,9 +533,10 @@ class FlowiseClient:
         final_session_id: str | None = session_id
         current_sse_event: str | None = None
         data_lines: list[str] = []
+        saw_end = False
 
         def _dispatch(status_code: int) -> None:
-            nonlocal source_docs, chat_id, final_session_id, current_sse_event
+            nonlocal source_docs, chat_id, final_session_id, current_sse_event, saw_end
             if not data_lines:
                 current_sse_event = None
                 return
@@ -485,7 +545,10 @@ class FlowiseClient:
             event_name = current_sse_event or "token"
             current_sse_event = None
 
-            if data_str == "" or data_str == "[DONE]":
+            if data_str == "":
+                return
+            if data_str == "[DONE]" and event_name != "abort":
+                saw_end = True
                 return
 
             event_data: Any = data_str
@@ -524,6 +587,14 @@ class FlowiseClient:
                     chat_id = str(event_data["chatId"])
                 if event_data.get("sessionId"):
                     final_session_id = str(event_data["sessionId"])
+            elif event_name == "end":
+                saw_end = True
+            elif event_name == "abort":
+                raise FlowiseAPIError(
+                    status_code=status_code,
+                    endpoint=endpoint,
+                    detail="SSE stream aborted by Flowise.",
+                )
             elif event_name == "error":
                 raise FlowiseAPIError(
                     status_code=status_code,
@@ -539,7 +610,21 @@ class FlowiseClient:
                     response.read()
                     self._raise_for_response(response, endpoint)
 
-                for raw_line in response.iter_lines():
+                ctype = response.headers.get("content-type", "").lower()
+                if "application/json" in ctype:
+                    response.read()
+                    result = _parse_prediction(self._parse_json(response, endpoint), session_id)
+                    if result.text and on_token is not None:
+                        on_token(result.text)
+                    return result
+                if "text/event-stream" not in ctype:
+                    raise FlowiseAPIError(
+                        status_code=response.status_code,
+                        endpoint=endpoint,
+                        detail=f"Expected text/event-stream SSE response, got {ctype or 'unknown'}.",
+                    )
+
+                for raw_line in _iter_sse_lines(response):
                     if raw_line == "":
                         _dispatch(response.status_code)
                         continue
@@ -558,6 +643,12 @@ class FlowiseClient:
                         data_lines.append(val)
 
                 _dispatch(response.status_code)
+                if not saw_end:
+                    raise FlowiseAPIError(
+                        status_code=response.status_code,
+                        endpoint=endpoint,
+                        detail="Incomplete SSE stream: ended before the end event.",
+                    )
         except httpx.HTTPError as exc:
             raise FlowiseAPIError(
                 status_code=0,
@@ -582,7 +673,7 @@ class FlowiseClient:
             raise ValueError("session_id must not be empty when provided.")
         endpoint = f"/api/v1/chatmessage/{_enc(chatflow_id)}"
         params = {"sessionId": session_id.strip()} if session_id is not None else None
-        data = self._request("GET", endpoint, params=params).json()
+        data = self._request_json("GET", endpoint, params=params)
         if not isinstance(data, list):
             return []
         return [

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from flowise_rag.config import ConfigError, load_settings
+from flowise_rag.config import ConfigError, Settings, load_settings
 from flowise_rag.files import (
     UnsafePathError,
     collect_safe_files,
@@ -48,6 +48,8 @@ def test_load_settings_defaults_and_non_mutating_dotenv(monkeypatch, tmp_path):
     [
         ("FLOWISE_BASE_URL", "ftp://127.0.0.1:3000", "FLOWISE_BASE_URL"),
         ("FLOWISE_BASE_URL", "not-a-url", "FLOWISE_BASE_URL"),
+        ("FLOWISE_BASE_URL", "http://127.0.0.1:abc", "FLOWISE_BASE_URL"),
+        ("FLOWISE_BASE_URL", "http://127.0.0.1:99999", "FLOWISE_BASE_URL"),
         ("FLOWISE_TIMEOUT_SECONDS", "0", "FLOWISE_TIMEOUT_SECONDS"),
         ("FLOWISE_TIMEOUT_SECONDS", "nan", "FLOWISE_TIMEOUT_SECONDS"),
         ("FLOWISE_TIMEOUT_SECONDS", "inf", "FLOWISE_TIMEOUT_SECONDS"),
@@ -58,6 +60,10 @@ def test_load_settings_rejects_invalid_values(monkeypatch, tmp_path, key, value,
     monkeypatch.setenv(key, value)
     with pytest.raises(ConfigError, match=match):
         load_settings(env_file=tmp_path / ".env.missing")
+
+
+def test_settings_repr_hides_api_key():
+    assert "s3cret" not in repr(Settings(api_key="s3cret"))
 
 
 def test_file_safety_blocks_traversal_symlinks_oversize_and_deduplicates(tmp_path):

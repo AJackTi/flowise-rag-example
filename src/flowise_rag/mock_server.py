@@ -1,4 +1,4 @@
-"""Loopback-only (127.0.0.1) Flowise v3.1.4 HTTP+SSE simulator for offline demos & tests."""
+"""Loopback-only (127.0.0.1) Flowise v3.1 HTTP+SSE simulator for offline demos & tests."""
 
 from __future__ import annotations
 
@@ -45,46 +45,52 @@ class _MockFlowiseState:
         self.store_id = "store-skyline-demo"
         self.loader_id = "loader-text-demo"
         self.chatflow_id = "chatflow-skyline-rag"
-        self.chunks: list[dict[str, Any]] = []
+        # Chunks saved per loader, and the Faiss index that searches read.
+        self.loaders: dict[str, list[dict[str, Any]]] = {self.loader_id: []}
+        self.index: list[dict[str, Any]] = []
         self.messages: dict[str, list[dict[str, Any]]] = {}
 
-    def upsert(self, files: list[tuple[str, bytes]], metadata: dict[str, Any], replace: bool) -> dict[str, Any]:
+    def store_summary(self) -> dict[str, Any]:
+        with self.lock:
+            chunks = [c for loader_chunks in self.loaders.values() for c in loader_chunks]
+            return {
+                "id": self.store_id,
+                "name": "Skyline Tech Handbook (Offline Mock)",
+                "status": "UPSERTED" if self.index else "SYNC",
+                "totalChunks": len(chunks),
+                "totalChars": sum(len(c["pageContent"]) for c in chunks),
+                "loaders": [{"id": lid, "loaderName": "Text File"} for lid in self.loaders],
+            }
+
+    def upsert(
+        self, files: list[tuple[str, bytes]], metadata: dict[str, Any], doc_id: str, replace: bool
+    ) -> dict[str, Any]:
+        target = doc_id if replace else str(uuid.uuid4())
         new_chunks: list[dict[str, Any]] = []
-        chunk_no = 1 if replace else len(self.chunks) + 1
-        for filename, raw in files:
+        for _, raw in files:
             text = raw.decode("utf-8", errors="replace").strip()
-            paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
-            if not paragraphs and text:
-                paragraphs = [text]
-            for para in paragraphs:
-                meta = {"source": filename, **metadata}
+            for para in (p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()):
+                chunk_no = len(new_chunks) + 1
                 new_chunks.append(
                     {
-                        "id": f"chunk-{chunk_no}",
+                        "id": f"{target}-chunk-{chunk_no}",
                         "chunkNo": chunk_no,
                         "pageContent": para,
-                        "metadata": meta,
+                        # Like the real Text File loader, which reads uploads as blobs and
+                        # so does not record the file name.
+                        "metadata": {"source": "blob", "blobType": "", **metadata},
                     }
                 )
-                chunk_no += 1
         with self.lock:
-            deleted = len(self.chunks) if replace else 0
-            if replace:
-                self.chunks = new_chunks
-            else:
-                self.chunks.extend(new_chunks)
-        return {
-            "numAdded": len(new_chunks),
-            "numUpdated": 0,
-            "numSkipped": 0,
-            "numDeleted": deleted,
-            "docId": self.loader_id,
-        }
+            self.loaders[target] = new_chunks
+            # The real Faiss node rebuilds its index from the upserted loader only.
+            self.index = new_chunks
+        return {"numAdded": len(new_chunks), "docId": target}
 
     def query(self, query_text: str, top_k: int = 4) -> list[dict[str, Any]]:
         q_toks = _tokens(query_text)
         with self.lock:
-            snapshot = list(self.chunks)
+            snapshot = list(self.index)
         scored: list[tuple[int, int, dict[str, Any]]] = []
         for c in snapshot:
             overlap = len(q_toks & _tokens(c["pageContent"]))
@@ -105,7 +111,7 @@ class _MockFlowiseState:
 
 
 class MockFlowiseServer:
-    """Context-managed loopback (`127.0.0.1`) mock server implementing Flowise v3.1.4 endpoints."""
+    """Context-managed loopback (`127.0.0.1`) mock server implementing Flowise v3.1 endpoints."""
 
     def __init__(self) -> None:
         self.host = "127.0.0.1"
@@ -177,55 +183,28 @@ class MockFlowiseServer:
                     self._send_text(200, "pong")
                     return
                 if path == "/api/v1/document-store/store":
-                    with state.lock:
-                        total_chunks = len(state.chunks)
-                        total_chars = sum(len(c["pageContent"]) for c in state.chunks)
-                    self._send_json(
-                        200,
-                        [
-                            {
-                                "id": state.store_id,
-                                "name": "Skyline Tech Handbook (Offline Mock)",
-                                "status": "SYNC",
-                                "totalChunks": total_chunks,
-                                "totalChars": total_chars,
-                                "loaders": [{"id": state.loader_id, "loaderName": "Text File"}],
-                            }
-                        ],
-                    )
+                    self._send_json(200, [state.store_summary()])
                     return
                 if path == f"/api/v1/document-store/store/{state.store_id}":
-                    with state.lock:
-                        total_chunks = len(state.chunks)
-                        total_chars = sum(len(c["pageContent"]) for c in state.chunks)
-                    self._send_json(
-                        200,
-                        {
-                            "id": state.store_id,
-                            "name": "Skyline Tech Handbook (Offline Mock)",
-                            "status": "SYNC",
-                            "totalChunks": total_chunks,
-                            "totalChars": total_chars,
-                            "loaders": [{"id": state.loader_id, "loaderName": "Text File"}],
-                        },
-                    )
+                    self._send_json(200, state.store_summary())
                     return
                 chunks_prefix = f"/api/v1/document-store/chunks/{state.store_id}/"
                 if path.startswith(chunks_prefix):
                     parts = path[len(chunks_prefix):].split("/")
                     page_no = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 1
                     with state.lock:
+                        loader_chunks = state.loaders.get(unquote(parts[0]), [])
                         page_size = 10
                         start = (page_no - 1) * page_size
-                        # Mirror Flowise v3.1.4 TypeORM chunk response where metadata is a JSON string
+                        # Mirror Flowise v3.1 TypeORM chunk response where metadata is a JSON string
                         slice_chunks = [
                             {
                                 **c,
                                 "metadata": json.dumps(c["metadata"], ensure_ascii=False),
                             }
-                            for c in state.chunks[start : start + page_size]
+                            for c in loader_chunks[start : start + page_size]
                         ]
-                        total = len(state.chunks)
+                        total = len(loader_chunks)
                     self._send_json(
                         200,
                         {"chunks": slice_chunks, "count": total, "currentPage": page_no},
@@ -288,13 +267,22 @@ class MockFlowiseServer:
                             self._send_json(400, {"message": "Invalid metadata JSON"})
                             return
                     replace = fields.get("replaceExisting", "true").lower() != "false"
-                    result = state.upsert(files, meta, replace=replace)
+                    doc_id = fields.get("docId", "")
+                    if not doc_id:
+                        self._send_json(500, {"message": "Vector store not configured"})
+                        return
+                    with state.lock:
+                        known = doc_id in state.loaders
+                    if not known:
+                        self._send_json(404, {"message": f"Document loader {doc_id} not found"})
+                        return
+                    result = state.upsert(files, meta, doc_id, replace=replace)
                     self._send_json(200, result)
                     return
 
                 if path == f"/api/v1/document-store/refresh/{state.store_id}":
                     with state.lock:
-                        count = len(state.chunks)
+                        count = sum(len(chunks) for chunks in state.loaders.values())
                     self._send_json(
                         200,
                         [{"numAdded": 0, "numUpdated": count, "numSkipped": 0, "numDeleted": 0}],
@@ -343,7 +331,7 @@ class MockFlowiseServer:
                         )
                         return
 
-                    # Authentic Flowise v3.1.4 SSE framing (`message:\ndata:{...}\n\n`)
+                    # Authentic Flowise v3.1 SSE framing (`message:\ndata:{...}\n\n`)
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                     self.send_header("Cache-Control", "no-cache")
