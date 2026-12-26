@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flowise-rag-example"
+version = "0.1.0"
+description = "Visual RAG workflow & Flowise v3.1.4 REST/SSE API learning lab (Docker Compose, Document Stores, Chatflows)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.28.0,<1.0.0",
+    "python-dotenv>=1.2.0,<2.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.0.0,<10.0.0",
+    "pyyaml>=6.0,<7.0",
+]
+
+[project.scripts]
+flowise-rag = "flowise_rag.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
