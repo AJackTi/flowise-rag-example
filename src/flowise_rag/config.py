@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
+import httpx
 from dotenv import dotenv_values
 
 DEFAULT_BASE_URL = "http://127.0.0.1:3000"
@@ -24,6 +25,11 @@ def _validate_base_url(raw: str) -> str:
         raise ConfigError(
             f"Invalid FLOWISE_BASE_URL={raw!r}. Must be an http:// or https:// URL with host."
         )
+    try:
+        parsed.port  # raises ValueError when not a number or out of range
+        httpx.URL(cleaned)
+    except (ValueError, httpx.InvalidURL) as exc:
+        raise ConfigError(f"Invalid FLOWISE_BASE_URL={raw!r}: {exc}") from None
     return cleaned
 
 
@@ -32,7 +38,7 @@ class Settings:
     """Validated runtime settings for the Flowise REST/SSE client."""
 
     base_url: str = DEFAULT_BASE_URL
-    api_key: str | None = None
+    api_key: str | None = field(default=None, repr=False)
     chatflow_id: str | None = None
     store_id: str | None = None
     doc_id: str | None = None

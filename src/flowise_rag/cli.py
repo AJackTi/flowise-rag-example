@@ -17,7 +17,7 @@ from flowise_rag.mock_server import MockFlowiseServer
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="flowise-rag",
-        description="CLI for Flowise v3.1.4 Visual RAG Document Stores & Prediction REST/SSE API.",
+        description="CLI for Flowise v3.1 Visual RAG Document Stores & Prediction REST/SSE API.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -34,7 +34,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_upsert.add_argument("--chunk-size", type=int, default=500)
     p_upsert.add_argument("--chunk-overlap", type=int, default=80)
     p_upsert.add_argument("--metadata", type=str, default=None, help='Optional JSON object, e.g. \'{"env":"demo"}\'.')
-    p_upsert.add_argument("--no-replace", action="store_true", help="Append instead of replacing existing chunks.")
+    p_upsert.add_argument("--no-replace", action="store_true", help="Add the files as a new loader instead of replacing --doc-id. A Faiss store still only searches the last upserted loader.")
 
     p_chunks = sub.add_parser("chunks", help="Inspect chunks parsed by Flowise for a document loader.")
     p_chunks.add_argument("--store-id", type=str, default=None)
@@ -192,6 +192,7 @@ def main(argv: list[str] | None = None) -> int:
 
             if args.command == "upsert":
                 store_id = _require_id(args.store_id, settings.store_id, "--store-id", "FLOWISE_STORE_ID")
+                doc_id = _require_id(args.doc_id, settings.doc_id, "--doc-id", "FLOWISE_DOC_ID")
                 docs_dir = args.docs_dir if args.docs_dir is not None else settings.docs_dir
                 meta = _parse_metadata_json(args.metadata)
                 if args.file:
@@ -205,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
                     store_id=store_id,
                     file_paths=files,
                     base_dir=docs_dir,
-                    doc_id=args.doc_id or settings.doc_id,
+                    doc_id=doc_id,
                     metadata=meta,
                     replace_existing=not args.no_replace,
                     chunk_size=args.chunk_size,

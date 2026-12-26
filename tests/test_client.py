@@ -65,7 +65,7 @@ def test_ping_stores_chatflows_refresh_chunks_and_vector_query():
                 ],
             )
         if path == "/api/v1/document-store/chunks/store-1/loader-1/1":
-            # Flowise v3.1.4 returns TypeORM `metadata` column as a JSON string
+            # Flowise v3.1 returns TypeORM `metadata` column as a JSON string
             return httpx.Response(
                 200,
                 json={
@@ -288,6 +288,8 @@ def test_sse_edge_cases_multiline_falsy_truncated_and_blank_session_rejected():
         "data: line2\n\n"
         "event: token\n"
         "data:  0\n\n"
+        "event: end\n"
+        "data: [DONE]\n\n"
     )
     truncated_json_sse = 'message:\ndata:{"event":"token","data":"hel\n\n'
 
@@ -306,3 +308,66 @@ def test_sse_edge_cases_multiline_falsy_truncated_and_blank_session_rejected():
 
         with pytest.raises(ValueError, match="session_id"):
             client.delete_chat_messages("flow-1", session_id="   ")
+
+
+def _sse(*events: tuple[str, object]) -> str:
+    return "".join(
+        "message:\ndata:" + json.dumps({"event": e, "data": d}, ensure_ascii=False) + "\n\n" for e, d in events
+    )
+
+
+def test_stream_accepts_json_fallback_and_rejects_html():
+    replies = {
+        "json": httpx.Response(200, json={"text": "15 days", "chatId": "c1", "sourceDocuments": [{"pageContent": "p"}]}),
+        "html": httpx.Response(200, html="<html>Login</html>"),
+        "badjson": httpx.Response(200, text="{", headers={"content-type": "application/json"}),
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return replies[json.loads(request.content)["question"]]
+
+    with _make_client(handler) as client:
+        shown: list[str] = []
+        result = client.predict_stream("flow-1", "json", session_id="s1", on_token=shown.append)
+        assert (result.text, shown, result.chat_id, result.session_id) == ("15 days", ["15 days"], "c1", "s1")
+        assert result.source_documents[0].page_content == "p"
+        with pytest.raises(FlowiseAPIError, match="event-stream"):
+            client.predict_stream("flow-1", "html")
+        with pytest.raises(FlowiseAPIError, match="Expected JSON"):
+            client.predict_stream("flow-1", "badjson")
+
+
+@pytest.mark.parametrize(
+    ("events", "match"),
+    [
+        ([("token", "15 da")], "Incomplete SSE"),
+        ([("token", "15 da"), ("abort", "[DONE]"), ("end", "[DONE]")], "aborted"),
+    ],
+)
+def test_partial_streams_raise(events, match):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=_sse(*events), headers={"content-type": "text/event-stream"})
+
+    with _make_client(handler) as client, pytest.raises(FlowiseAPIError, match=match):
+        client.predict_stream("flow-1", "q")
+
+
+@pytest.mark.parametrize("char", ["\u2028", "\u0085"])
+def test_sse_keeps_unicode_line_separators_inside_json(char):
+    payload = _sse(("token", f"a{char}b"), ("end", "[DONE]"))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        # One byte per network chunk also covers a CRLF split across two chunks.
+        chunks = (bytes([b]) for b in payload.replace("\n", "\r\n").encode())
+        return httpx.Response(200, content=chunks, headers={"content-type": "text/event-stream"})
+
+    with _make_client(handler) as client:
+        assert client.predict_stream("flow-1", "q").text == f"a{char}b"
+
+
+def test_html_200_is_reported_as_api_error():
+    with _make_client(lambda request: httpx.Response(200, html="<html>Login</html>")) as client:
+        with pytest.raises(FlowiseAPIError, match="Expected JSON"):
+            client.list_chatflows()
+        with pytest.raises(FlowiseAPIError, match="Expected JSON"):
+            client.predict("flow-1", "q")

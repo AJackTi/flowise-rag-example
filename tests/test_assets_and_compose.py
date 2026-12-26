@@ -16,7 +16,9 @@ def test_docker_compose_is_single_container_pinned_and_loopback_only():
     image = str(svc["image"])
     assert image.startswith("flowiseai/flowise:")
     assert ":latest" not in image
-    assert "3.1.4" in image
+    # The 3.1.4 image crashes at startup, so keep both defaults on a tag that boots
+    assert image == "flowiseai/flowise:${FLOWISE_IMAGE_TAG:-3.1.3}"
+    assert "FLOWISE_IMAGE_TAG=3.1.3\n" in Path(".env.example").read_text(encoding="utf-8")
 
     ports = [str(p) for p in svc.get("ports") or []]
     assert ports == ["127.0.0.1:3000:3000"]
@@ -24,7 +26,10 @@ def test_docker_compose_is_single_container_pinned_and_loopback_only():
     extra_hosts = [str(h) for h in svc.get("extra_hosts") or []]
     assert any("host.docker.internal" in h for h in extra_hosts)
 
-    # Flowise 3.1.4 runs as non-root USER node (/home/node/.flowise), never /root/.flowise
+    # The image defaults to root, whose home would also make Flowise reject the Faiss path
+    assert svc.get("user") == "1000:1000"
+
+    # Flowise runs as non-root USER node (/home/node/.flowise), never /root/.flowise
     raw = compose_path.read_text(encoding="utf-8")
     assert "/home/node/.flowise" in raw
     assert "/root/.flowise" not in raw
@@ -85,3 +90,9 @@ def test_skyline_tech_sample_docs_exist_and_are_non_empty():
         p = docs_dir / fname
         assert p.is_file(), f"Missing sample doc: {p}"
         assert len(p.read_text(encoding="utf-8").strip()) > 150
+
+
+def test_make_up_hands_data_folder_to_the_image_user_first():
+    recipe = Path("Makefile").read_text(encoding="utf-8").split("\nup:\n")[1].split("\ndown:")[0]
+    assert recipe.index("mkdir -p flowise-data") < recipe.index("chown -R 1000:1000 /home/node/.flowise")
+    assert recipe.index("chown") < recipe.index("docker compose up -d")

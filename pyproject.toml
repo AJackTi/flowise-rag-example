@@ -1,12 +1,14 @@
 [build-system]
-requires = ["setuptools>=69.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "flowise-rag-example"
 version = "0.1.0"
-description = "Visual RAG workflow & Flowise v3.1.4 REST/SSE API learning lab (Docker Compose, Document Stores, Chatflows)"
+description = "Visual RAG workflow & Flowise v3.1 REST/SSE API learning lab (Docker Compose, Document Stores, Chatflows)"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.28.0,<1.0.0",
