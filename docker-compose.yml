@@ -1,0 +1,24 @@
+services:
+  flowise:
+    image: flowiseai/flowise:${FLOWISE_IMAGE_TAG:-3.1.4}
+    restart: unless-stopped
+    ports:
+      # Bind strictly to loopback so local Flowise is never exposed on LAN
+      - "127.0.0.1:3000:3000"
+    environment:
+      - PORT=3000
+      - DATABASE_PATH=/root/.flowise
+      - SECRETKEY_PATH=/root/.flowise
+      - LOG_PATH=/root/.flowise/logs
+      - BLOB_STORAGE_PATH=/root/.flowise/storage
+      - LOG_LEVEL=info
+    volumes:
+      - ./flowise-data:/root/.flowise
+    extra_hosts:
+      # Allows Flowise inside Docker to reach Ollama running on macOS host (http://host.docker.internal:11434)
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/v1/ping || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5

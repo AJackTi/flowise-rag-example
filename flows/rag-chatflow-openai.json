@@ -1,0 +1,259 @@
+{
+  "description": "Skyline Tech Visual RAG Chatflow using Flowise Document Store + FAISS + OpenAI (configure API key via Flowise Credentials)",
+  "nodes": [
+    {
+      "id": "documentStore_0",
+      "type": "customNode",
+      "position": { "x": 120, "y": 80 },
+      "data": {
+        "id": "documentStore_0",
+        "label": "Document Store",
+        "version": 1,
+        "name": "documentStore",
+        "type": "Document",
+        "baseClasses": ["Document"],
+        "category": "Document Loaders",
+        "description": "Select your Skyline Tech Document Store after creating it in Document Stores",
+        "inputParams": [
+          {
+            "label": "Select Store",
+            "name": "selectedStore",
+            "type": "asyncOptions",
+            "loadMethod": "listStores"
+          }
+        ],
+        "inputAnchors": [],
+        "inputs": {
+          "selectedStore": ""
+        },
+        "outputAnchors": [
+          {
+            "name": "output",
+            "label": "Output",
+            "type": "options",
+            "options": [
+              {
+                "id": "documentStore_0-output-document-Document|json",
+                "name": "document",
+                "label": "Document",
+                "type": "Document | json"
+              }
+            ],
+            "default": "document"
+          }
+        ],
+        "outputs": {
+          "output": "document"
+        }
+      }
+    },
+    {
+      "id": "openAIEmbeddings_0",
+      "type": "customNode",
+      "position": { "x": 120, "y": 320 },
+      "data": {
+        "id": "openAIEmbeddings_0",
+        "label": "OpenAI Embeddings",
+        "version": 4,
+        "name": "openAIEmbeddings",
+        "type": "OpenAIEmbeddings",
+        "baseClasses": ["OpenAIEmbeddings", "Embeddings"],
+        "category": "Embeddings",
+        "description": "Select your OpenAI API credential inside Flowise UI (never embed keys in JSON)",
+        "inputParams": [
+          { "label": "Connect Credential", "name": "credential", "type": "credential" },
+          { "label": "Model Name", "name": "modelName", "type": "string" }
+        ],
+        "inputAnchors": [],
+        "inputs": {
+          "modelName": "text-embedding-3-small"
+        },
+        "outputAnchors": [
+          {
+            "id": "openAIEmbeddings_0-output-openAIEmbeddings-OpenAIEmbeddings|Embeddings",
+            "name": "openAIEmbeddings",
+            "label": "OpenAIEmbeddings",
+            "type": "OpenAIEmbeddings | Embeddings"
+          }
+        ],
+        "outputs": {}
+      }
+    },
+    {
+      "id": "faiss_0",
+      "type": "customNode",
+      "position": { "x": 520, "y": 180 },
+      "data": {
+        "id": "faiss_0",
+        "label": "Faiss",
+        "version": 1,
+        "name": "faiss",
+        "type": "Faiss",
+        "baseClasses": ["Faiss", "VectorStoreRetriever", "BaseRetriever"],
+        "category": "Vector Stores",
+        "description": "Local persisted FAISS index stored in /root/.flowise/faiss-skyline-openai",
+        "inputParams": [
+          { "label": "Base Path to load", "name": "basePath", "type": "string" },
+          { "label": "Top K", "name": "topK", "type": "number" }
+        ],
+        "inputAnchors": [
+          {
+            "label": "Document",
+            "name": "document",
+            "type": "Document",
+            "list": true,
+            "optional": true,
+            "id": "faiss_0-input-document-Document"
+          },
+          {
+            "label": "Embeddings",
+            "name": "embeddings",
+            "type": "Embeddings",
+            "id": "faiss_0-input-embeddings-Embeddings"
+          }
+        ],
+        "inputs": {
+          "document": "{{documentStore_0.data.instance}}",
+          "embeddings": "{{openAIEmbeddings_0.data.instance}}",
+          "basePath": "/root/.flowise/faiss-skyline-openai",
+          "topK": 4
+        },
+        "outputAnchors": [
+          {
+            "name": "output",
+            "label": "Output",
+            "type": "options",
+            "options": [
+              {
+                "id": "faiss_0-output-retriever-Faiss|VectorStoreRetriever|BaseRetriever",
+                "name": "retriever",
+                "label": "Faiss Retriever",
+                "type": "Faiss | VectorStoreRetriever | BaseRetriever"
+              }
+            ],
+            "default": "retriever"
+          }
+        ],
+        "outputs": {
+          "output": "retriever"
+        }
+      }
+    },
+    {
+      "id": "chatOpenAI_0",
+      "type": "customNode",
+      "position": { "x": 520, "y": 540 },
+      "data": {
+        "id": "chatOpenAI_0",
+        "label": "ChatOpenAI",
+        "version": 8,
+        "name": "chatOpenAI",
+        "type": "ChatOpenAI",
+        "baseClasses": ["ChatOpenAI", "BaseChatModel", "BaseLanguageModel"],
+        "category": "Chat Models",
+        "description": "Select your OpenAI API credential inside Flowise UI",
+        "inputParams": [
+          { "label": "Connect Credential", "name": "credential", "type": "credential" },
+          { "label": "Model Name", "name": "modelName", "type": "string" },
+          { "label": "Temperature", "name": "temperature", "type": "number" }
+        ],
+        "inputAnchors": [],
+        "inputs": {
+          "modelName": "gpt-4o-mini",
+          "temperature": 0
+        },
+        "outputAnchors": [
+          {
+            "id": "chatOpenAI_0-output-chatOpenAI-ChatOpenAI|BaseChatModel|BaseLanguageModel",
+            "name": "chatOpenAI",
+            "label": "ChatOpenAI",
+            "type": "ChatOpenAI | BaseChatModel | BaseLanguageModel"
+          }
+        ],
+        "outputs": {}
+      }
+    },
+    {
+      "id": "conversationalRetrievalQAChain_0",
+      "type": "customNode",
+      "position": { "x": 960, "y": 320 },
+      "data": {
+        "id": "conversationalRetrievalQAChain_0",
+        "label": "Conversational Retrieval QA Chain",
+        "version": 3,
+        "name": "conversationalRetrievalQAChain",
+        "type": "ConversationalRetrievalQAChain",
+        "baseClasses": ["ConversationalRetrievalQAChain", "BaseChain"],
+        "category": "Chains",
+        "description": "Document QA chain with source citations and conversational session memory",
+        "inputParams": [
+          { "label": "Return Source Documents", "name": "returnSourceDocuments", "type": "boolean" },
+          { "label": "System Message", "name": "systemMessagePrompt", "type": "string" }
+        ],
+        "inputAnchors": [
+          {
+            "label": "Chat Model",
+            "name": "model",
+            "type": "BaseChatModel",
+            "id": "conversationalRetrievalQAChain_0-input-model-BaseChatModel"
+          },
+          {
+            "label": "Vector Store Retriever",
+            "name": "vectorStoreRetriever",
+            "type": "BaseRetriever",
+            "id": "conversationalRetrievalQAChain_0-input-vectorStoreRetriever-BaseRetriever"
+          }
+        ],
+        "inputs": {
+          "model": "{{chatOpenAI_0.data.instance}}",
+          "vectorStoreRetriever": "{{faiss_0.data.instance}}",
+          "returnSourceDocuments": true,
+          "systemMessagePrompt": "Bạn là trợ lý nội bộ Skyline Tech. Chỉ trả lời dựa trên ngữ cảnh được truy xuất. Nếu tài liệu không có thông tin, hãy nói rõ rằng không tìm thấy trong sổ tay nội bộ."
+        },
+        "outputAnchors": [
+          {
+            "id": "conversationalRetrievalQAChain_0-output-conversationalRetrievalQAChain-ConversationalRetrievalQAChain|BaseChain",
+            "name": "conversationalRetrievalQAChain",
+            "label": "ConversationalRetrievalQAChain",
+            "type": "ConversationalRetrievalQAChain | BaseChain"
+          }
+        ],
+        "outputs": {}
+      }
+    }
+  ],
+  "edges": [
+    {
+      "source": "documentStore_0",
+      "sourceHandle": "documentStore_0-output-document-Document|json",
+      "target": "faiss_0",
+      "targetHandle": "faiss_0-input-document-Document",
+      "type": "buttonedge",
+      "id": "edge-docstore-faiss"
+    },
+    {
+      "source": "openAIEmbeddings_0",
+      "sourceHandle": "openAIEmbeddings_0-output-openAIEmbeddings-OpenAIEmbeddings|Embeddings",
+      "target": "faiss_0",
+      "targetHandle": "faiss_0-input-embeddings-Embeddings",
+      "type": "buttonedge",
+      "id": "edge-embed-faiss"
+    },
+    {
+      "source": "faiss_0",
+      "sourceHandle": "faiss_0-output-retriever-Faiss|VectorStoreRetriever|BaseRetriever",
+      "target": "conversationalRetrievalQAChain_0",
+      "targetHandle": "conversationalRetrievalQAChain_0-input-vectorStoreRetriever-BaseRetriever",
+      "type": "buttonedge",
+      "id": "edge-faiss-chain"
+    },
+    {
+      "source": "chatOpenAI_0",
+      "sourceHandle": "chatOpenAI_0-output-chatOpenAI-ChatOpenAI|BaseChatModel|BaseLanguageModel",
+      "target": "conversationalRetrievalQAChain_0",
+      "targetHandle": "conversationalRetrievalQAChain_0-input-model-BaseChatModel",
+      "type": "buttonedge",
+      "id": "edge-llm-chain"
+    }
+  ]
+}

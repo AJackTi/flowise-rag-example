@@ -1,0 +1,261 @@
+{
+  "description": "Skyline Tech Visual RAG Chatflow using Flowise Document Store + FAISS + Local Ollama (host.docker.internal:11434)",
+  "nodes": [
+    {
+      "id": "documentStore_0",
+      "type": "customNode",
+      "position": { "x": 120, "y": 80 },
+      "data": {
+        "id": "documentStore_0",
+        "label": "Document Store",
+        "version": 1,
+        "name": "documentStore",
+        "type": "Document",
+        "baseClasses": ["Document"],
+        "category": "Document Loaders",
+        "description": "Select your Skyline Tech Document Store after creating it in Document Stores",
+        "inputParams": [
+          {
+            "label": "Select Store",
+            "name": "selectedStore",
+            "type": "asyncOptions",
+            "loadMethod": "listStores"
+          }
+        ],
+        "inputAnchors": [],
+        "inputs": {
+          "selectedStore": ""
+        },
+        "outputAnchors": [
+          {
+            "name": "output",
+            "label": "Output",
+            "type": "options",
+            "options": [
+              {
+                "id": "documentStore_0-output-document-Document|json",
+                "name": "document",
+                "label": "Document",
+                "type": "Document | json"
+              }
+            ],
+            "default": "document"
+          }
+        ],
+        "outputs": {
+          "output": "document"
+        }
+      }
+    },
+    {
+      "id": "ollamaEmbeddings_0",
+      "type": "customNode",
+      "position": { "x": 120, "y": 320 },
+      "data": {
+        "id": "ollamaEmbeddings_0",
+        "label": "Ollama Embeddings",
+        "version": 1,
+        "name": "ollamaEmbeddings",
+        "type": "OllamaEmbeddings",
+        "baseClasses": ["OllamaEmbeddings", "Embeddings"],
+        "category": "Embeddings",
+        "description": "Local Ollama embedding model via host.docker.internal",
+        "inputParams": [
+          { "label": "Base URL", "name": "baseUrl", "type": "string" },
+          { "label": "Model Name", "name": "modelName", "type": "string" }
+        ],
+        "inputAnchors": [],
+        "inputs": {
+          "baseUrl": "http://host.docker.internal:11434",
+          "modelName": "nomic-embed-text"
+        },
+        "outputAnchors": [
+          {
+            "id": "ollamaEmbeddings_0-output-ollamaEmbeddings-OllamaEmbeddings|Embeddings",
+            "name": "ollamaEmbeddings",
+            "label": "OllamaEmbeddings",
+            "type": "OllamaEmbeddings | Embeddings"
+          }
+        ],
+        "outputs": {}
+      }
+    },
+    {
+      "id": "faiss_0",
+      "type": "customNode",
+      "position": { "x": 520, "y": 180 },
+      "data": {
+        "id": "faiss_0",
+        "label": "Faiss",
+        "version": 1,
+        "name": "faiss",
+        "type": "Faiss",
+        "baseClasses": ["Faiss", "VectorStoreRetriever", "BaseRetriever"],
+        "category": "Vector Stores",
+        "description": "Local persisted FAISS index stored in /root/.flowise/faiss",
+        "inputParams": [
+          { "label": "Base Path to load", "name": "basePath", "type": "string" },
+          { "label": "Top K", "name": "topK", "type": "number" }
+        ],
+        "inputAnchors": [
+          {
+            "label": "Document",
+            "name": "document",
+            "type": "Document",
+            "list": true,
+            "optional": true,
+            "id": "faiss_0-input-document-Document"
+          },
+          {
+            "label": "Embeddings",
+            "name": "embeddings",
+            "type": "Embeddings",
+            "id": "faiss_0-input-embeddings-Embeddings"
+          }
+        ],
+        "inputs": {
+          "document": "{{documentStore_0.data.instance}}",
+          "embeddings": "{{ollamaEmbeddings_0.data.instance}}",
+          "basePath": "/root/.flowise/faiss-skyline-ollama",
+          "topK": 4
+        },
+        "outputAnchors": [
+          {
+            "name": "output",
+            "label": "Output",
+            "type": "options",
+            "options": [
+              {
+                "id": "faiss_0-output-retriever-Faiss|VectorStoreRetriever|BaseRetriever",
+                "name": "retriever",
+                "label": "Faiss Retriever",
+                "type": "Faiss | VectorStoreRetriever | BaseRetriever"
+              }
+            ],
+            "default": "retriever"
+          }
+        ],
+        "outputs": {
+          "output": "retriever"
+        }
+      }
+    },
+    {
+      "id": "chatOllama_0",
+      "type": "customNode",
+      "position": { "x": 520, "y": 540 },
+      "data": {
+        "id": "chatOllama_0",
+        "label": "ChatOllama",
+        "version": 4,
+        "name": "chatOllama",
+        "type": "ChatOllama",
+        "baseClasses": ["ChatOllama", "BaseChatModel", "BaseLanguageModel"],
+        "category": "Chat Models",
+        "description": "Local Ollama chat model via host.docker.internal",
+        "inputParams": [
+          { "label": "Base URL", "name": "baseUrl", "type": "string" },
+          { "label": "Model Name", "name": "modelName", "type": "string" },
+          { "label": "Temperature", "name": "temperature", "type": "number" }
+        ],
+        "inputAnchors": [],
+        "inputs": {
+          "baseUrl": "http://host.docker.internal:11434",
+          "modelName": "qwen2.5:3b",
+          "temperature": 0
+        },
+        "outputAnchors": [
+          {
+            "id": "chatOllama_0-output-chatOllama-ChatOllama|BaseChatModel|BaseLanguageModel",
+            "name": "chatOllama",
+            "label": "ChatOllama",
+            "type": "ChatOllama | BaseChatModel | BaseLanguageModel"
+          }
+        ],
+        "outputs": {}
+      }
+    },
+    {
+      "id": "conversationalRetrievalQAChain_0",
+      "type": "customNode",
+      "position": { "x": 960, "y": 320 },
+      "data": {
+        "id": "conversationalRetrievalQAChain_0",
+        "label": "Conversational Retrieval QA Chain",
+        "version": 3,
+        "name": "conversationalRetrievalQAChain",
+        "type": "ConversationalRetrievalQAChain",
+        "baseClasses": ["ConversationalRetrievalQAChain", "BaseChain"],
+        "category": "Chains",
+        "description": "Document QA chain with source citations and conversational session memory",
+        "inputParams": [
+          { "label": "Return Source Documents", "name": "returnSourceDocuments", "type": "boolean" },
+          { "label": "System Message", "name": "systemMessagePrompt", "type": "string" }
+        ],
+        "inputAnchors": [
+          {
+            "label": "Chat Model",
+            "name": "model",
+            "type": "BaseChatModel",
+            "id": "conversationalRetrievalQAChain_0-input-model-BaseChatModel"
+          },
+          {
+            "label": "Vector Store Retriever",
+            "name": "vectorStoreRetriever",
+            "type": "BaseRetriever",
+            "id": "conversationalRetrievalQAChain_0-input-vectorStoreRetriever-BaseRetriever"
+          }
+        ],
+        "inputs": {
+          "model": "{{chatOllama_0.data.instance}}",
+          "vectorStoreRetriever": "{{faiss_0.data.instance}}",
+          "returnSourceDocuments": true,
+          "systemMessagePrompt": "Bạn là trợ lý nội bộ Skyline Tech. Chỉ trả lời dựa trên ngữ cảnh được truy xuất. Nếu tài liệu không có thông tin, hãy nói rõ rằng không tìm thấy trong sổ tay nội bộ."
+        },
+        "outputAnchors": [
+          {
+            "id": "conversationalRetrievalQAChain_0-output-conversationalRetrievalQAChain-ConversationalRetrievalQAChain|BaseChain",
+            "name": "conversationalRetrievalQAChain",
+            "label": "ConversationalRetrievalQAChain",
+            "type": "ConversationalRetrievalQAChain | BaseChain"
+          }
+        ],
+        "outputs": {}
+      }
+    }
+  ],
+  "edges": [
+    {
+      "source": "documentStore_0",
+      "sourceHandle": "documentStore_0-output-document-Document|json",
+      "target": "faiss_0",
+      "targetHandle": "faiss_0-input-document-Document",
+      "type": "buttonedge",
+      "id": "edge-docstore-faiss"
+    },
+    {
+      "source": "ollamaEmbeddings_0",
+      "sourceHandle": "ollamaEmbeddings_0-output-ollamaEmbeddings-OllamaEmbeddings|Embeddings",
+      "target": "faiss_0",
+      "targetHandle": "faiss_0-input-embeddings-Embeddings",
+      "type": "buttonedge",
+      "id": "edge-embed-faiss"
+    },
+    {
+      "source": "faiss_0",
+      "sourceHandle": "faiss_0-output-retriever-Faiss|VectorStoreRetriever|BaseRetriever",
+      "target": "conversationalRetrievalQAChain_0",
+      "targetHandle": "conversationalRetrievalQAChain_0-input-vectorStoreRetriever-BaseRetriever",
+      "type": "buttonedge",
+      "id": "edge-faiss-chain"
+    },
+    {
+      "source": "chatOllama_0",
+      "sourceHandle": "chatOllama_0-output-chatOllama-ChatOllama|BaseChatModel|BaseLanguageModel",
+      "target": "conversationalRetrievalQAChain_0",
+      "targetHandle": "conversationalRetrievalQAChain_0-input-model-BaseChatModel",
+      "type": "buttonedge",
+      "id": "edge-llm-chain"
+    }
+  ]
+}
