@@ -122,3 +122,7 @@ make test
 * **Official Flowise Repository:** [FlowiseAI/Flowise](https://github.com/FlowiseAI/Flowise)
 * **Official Flowise Documentation:** [Flowise Docs](https://docs.flowiseai.com/)
 * **Next in series (#4/8):** [anythingllm-rag-example](https://github.com/AJackTi/anythingllm-rag-example) — single-container Private RAG Workspace + Embedded LanceDB & Developer REST API.
+
+## License
+
+[MIT](LICENSE)
