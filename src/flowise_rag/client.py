@@ -17,6 +17,11 @@ from flowise_rag.config import Settings
 from flowise_rag.files import infer_loader_name, resolve_safe_file
 
 _BEARER_RE = re.compile(r"Bearer\s+\S+", re.IGNORECASE)
+_MIME_TYPES = {
+    ".md": "text/markdown",
+    ".txt": "text/plain",
+    ".pdf": "application/pdf",
+}
 
 
 class FlowiseAPIError(RuntimeError):
@@ -195,7 +200,7 @@ class FlowiseClient:
                 status_code=0,
                 endpoint=endpoint,
                 detail=self._redact(str(exc)),
-            ) from exc
+            ) from None
         self._raise_for_response(response, endpoint)
         return response
 
@@ -248,10 +253,12 @@ class FlowiseClient:
             )
 
         allowed_base = base_dir if base_dir is not None else self.settings.docs_dir
-        safe_paths = [
-            resolve_safe_file(p, allowed_base, max_bytes=self.settings.max_upload_bytes)
-            for p in file_paths
-        ]
+        safe_paths = list(
+            dict.fromkeys(
+                resolve_safe_file(p, allowed_base, max_bytes=self.settings.max_upload_bytes)
+                for p in file_paths
+            )
+        )
         loader_name = infer_loader_name(safe_paths)
 
         form_data: dict[str, str] = {
@@ -277,7 +284,10 @@ class FlowiseClient:
             multipart_files = []
             for path in safe_paths:
                 fh = stack.enter_context(path.open("rb"))
-                mime, _ = mimetypes.guess_type(path.name)
+                mime = (
+                    _MIME_TYPES.get(path.suffix.lower())
+                    or mimetypes.guess_type(path.name)[0]
+                )
                 multipart_files.append(
                     ("files", (path.name, fh, mime or "application/octet-stream"))
                 )
@@ -303,6 +313,15 @@ class FlowiseClient:
         """POST /api/v1/document-store/refresh/{storeId} — re-sync an existing Document Store."""
         endpoint = f"/api/v1/document-store/refresh/{_enc(store_id)}"
         payload = self._request("POST", endpoint, json={}).json()
+        if isinstance(payload, list):
+            items = [item for item in payload if isinstance(item, dict)]
+            return UpsertResult(
+                num_added=sum(int(i.get("numAdded") or 0) for i in items),
+                num_updated=sum(int(i.get("numUpdated") or 0) for i in items),
+                num_skipped=sum(int(i.get("numSkipped") or 0) for i in items),
+                num_deleted=sum(int(i.get("numDeleted") or 0) for i in items),
+                raw={"items": items},
+            )
         payload_dict = payload if isinstance(payload, dict) else {}
         return UpsertResult(
             num_added=int(payload_dict.get("numAdded") or 0),
@@ -311,6 +330,20 @@ class FlowiseClient:
             num_deleted=int(payload_dict.get("numDeleted") or 0),
             raw=payload_dict,
         )
+
+    @staticmethod
+    def _normalize_chunk(chunk: dict[str, Any]) -> dict[str, Any]:
+        normalized = dict(chunk)
+        meta = normalized.get("metadata")
+        if isinstance(meta, str):
+            try:
+                parsed = json.loads(meta)
+                normalized["metadata"] = parsed if isinstance(parsed, dict) else {}
+            except ValueError:
+                normalized["metadata"] = {}
+        elif not isinstance(meta, dict):
+            normalized["metadata"] = {}
+        return normalized
 
     def list_chunks(
         self,
@@ -326,9 +359,13 @@ class FlowiseClient:
         )
         data = self._request("GET", endpoint).json()
         data_dict = data if isinstance(data, dict) else {}
+        raw_chunks = data_dict.get("chunks") or []
+        chunks = [
+            self._normalize_chunk(c) for c in raw_chunks if isinstance(c, dict)
+        ]
         return ChunkPage(
-            chunks=list(data_dict.get("chunks") or []),
-            count=int(data_dict.get("count") or len(data_dict.get("chunks") or [])),
+            chunks=chunks,
+            count=int(data_dict.get("count") or len(chunks)),
             current_page=int(data_dict.get("currentPage") or page_no),
         )
 
@@ -436,6 +473,63 @@ class FlowiseClient:
         chat_id: str | None = None
         final_session_id: str | None = session_id
         current_sse_event: str | None = None
+        data_lines: list[str] = []
+
+        def _dispatch(status_code: int) -> None:
+            nonlocal source_docs, chat_id, final_session_id, current_sse_event
+            if not data_lines:
+                current_sse_event = None
+                return
+            data_str = "\n".join(data_lines)
+            data_lines.clear()
+            event_name = current_sse_event or "token"
+            current_sse_event = None
+
+            if data_str == "" or data_str == "[DONE]":
+                return
+
+            event_data: Any = data_str
+            stripped = data_str.lstrip()
+            if stripped.startswith("{") or (
+                event_name in {"sourceDocuments", "metadata"}
+                and stripped.startswith("[")
+            ):
+                try:
+                    parsed = json.loads(data_str)
+                except json.JSONDecodeError:
+                    raise FlowiseAPIError(
+                        status_code=status_code,
+                        endpoint=endpoint,
+                        detail=self._redact(
+                            f"Malformed SSE JSON frame: {data_str[:120]}"
+                        ),
+                    ) from None
+                if isinstance(parsed, dict) and "event" in parsed:
+                    event_name = str(parsed["event"])
+                    event_data = parsed.get("data")
+                elif event_name in {"sourceDocuments", "metadata"}:
+                    event_data = parsed
+
+            if event_name == "token":
+                if event_data is not None:
+                    delta = str(event_data)
+                    if delta:
+                        tokens.append(delta)
+                        if on_token is not None:
+                            on_token(delta)
+            elif event_name == "sourceDocuments":
+                source_docs = _parse_source_docs(event_data)
+            elif event_name == "metadata" and isinstance(event_data, dict):
+                if event_data.get("chatId"):
+                    chat_id = str(event_data["chatId"])
+                if event_data.get("sessionId"):
+                    final_session_id = str(event_data["sessionId"])
+            elif event_name == "error":
+                raise FlowiseAPIError(
+                    status_code=status_code,
+                    endpoint=endpoint,
+                    detail=self._redact(str(event_data or "SSE stream error")),
+                )
 
         try:
             with self._client.stream(
@@ -446,58 +540,30 @@ class FlowiseClient:
                     self._raise_for_response(response, endpoint)
 
                 for raw_line in response.iter_lines():
-                    line = raw_line.strip()
-                    if not line or line == "message:" or line.startswith(":"):
-                        if not line:
-                            current_sse_event = None
+                    if raw_line == "":
+                        _dispatch(response.status_code)
                         continue
-                    if line.startswith("event:"):
-                        current_sse_event = line.split(":", 1)[1].strip()
+                    if raw_line.startswith(":") or raw_line.strip() == "message:":
                         continue
-                    if not line.startswith("data:"):
+                    if raw_line.startswith("event:"):
+                        val = raw_line[6:]
+                        if val.startswith(" "):
+                            val = val[1:]
+                        current_sse_event = val.strip()
                         continue
+                    if raw_line.startswith("data:"):
+                        val = raw_line[5:]
+                        if val.startswith(" "):
+                            val = val[1:]
+                        data_lines.append(val)
 
-                    data_str = line.split(":", 1)[1].strip()
-                    if not data_str or data_str == "[DONE]":
-                        continue
-
-                    event_name = current_sse_event or "token"
-                    event_data: Any = data_str
-                    try:
-                        parsed = json.loads(data_str)
-                        if isinstance(parsed, dict) and "event" in parsed:
-                            event_name = str(parsed["event"])
-                            event_data = parsed.get("data")
-                        else:
-                            event_data = parsed
-                    except json.JSONDecodeError:
-                        pass
-
-                    if event_name == "token":
-                        delta = str(event_data or "")
-                        if delta:
-                            tokens.append(delta)
-                            if on_token is not None:
-                                on_token(delta)
-                    elif event_name == "sourceDocuments":
-                        source_docs = _parse_source_docs(event_data)
-                    elif event_name == "metadata" and isinstance(event_data, dict):
-                        if event_data.get("chatId"):
-                            chat_id = str(event_data["chatId"])
-                        if event_data.get("sessionId"):
-                            final_session_id = str(event_data["sessionId"])
-                    elif event_name == "error":
-                        raise FlowiseAPIError(
-                            status_code=response.status_code,
-                            endpoint=endpoint,
-                            detail=self._redact(str(event_data or "SSE stream error")),
-                        )
+                _dispatch(response.status_code)
         except httpx.HTTPError as exc:
             raise FlowiseAPIError(
                 status_code=0,
                 endpoint=endpoint,
                 detail=self._redact(str(exc)),
-            ) from exc
+            ) from None
 
         return PredictionResult(
             text="".join(tokens),
@@ -512,8 +578,10 @@ class FlowiseClient:
         session_id: str | None = None,
     ) -> list[ChatMessage]:
         """GET /api/v1/chatmessage/{chatflowId} — retrieve session history."""
+        if session_id is not None and not session_id.strip():
+            raise ValueError("session_id must not be empty when provided.")
         endpoint = f"/api/v1/chatmessage/{_enc(chatflow_id)}"
-        params = {"sessionId": session_id} if session_id else None
+        params = {"sessionId": session_id.strip()} if session_id is not None else None
         data = self._request("GET", endpoint, params=params).json()
         if not isinstance(data, list):
             return []
@@ -534,7 +602,9 @@ class FlowiseClient:
         session_id: str | None = None,
     ) -> bool:
         """DELETE /api/v1/chatmessage/{chatflowId} — clear session messages."""
+        if session_id is not None and not session_id.strip():
+            raise ValueError("session_id must not be empty when provided.")
         endpoint = f"/api/v1/chatmessage/{_enc(chatflow_id)}"
-        params = {"sessionId": session_id} if session_id else None
+        params = {"sessionId": session_id.strip()} if session_id is not None else None
         self._request("DELETE", endpoint, params=params)
         return True

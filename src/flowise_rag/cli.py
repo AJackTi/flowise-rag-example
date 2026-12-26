@@ -135,7 +135,8 @@ def _cmd_demo_offline(settings: Settings) -> int:
             page = client.list_chunks(srv.default_store_id, srv.default_loader_id, page_no=1)
             print(f"[4/7] Inspect Chunks -> {page.count} total chunk(s); sample:")
             for c in page.chunks[:2]:
-                print(f"      - Chunk #{c['chunkNo']} ({c['metadata'].get('source')}): {_preview(c['pageContent'], 110)}")
+                meta = c.get("metadata") if isinstance(c.get("metadata"), dict) else {}
+                print(f"      - Chunk #{c.get('chunkNo')} ({meta.get('source')}): {_preview(str(c.get('pageContent') or ''), 110)}")
 
             vq = client.query_vector_store(srv.default_store_id, "ngân sách học tập EXP-LEARN")
             print(f"[5/7] Raw Vector Query ({vq.time_taken_ms} ms) -> {len(vq.docs)} hit(s):")
@@ -221,7 +222,8 @@ def main(argv: list[str] | None = None) -> int:
                 page = client.list_chunks(store_id, args.file_id, page_no=args.page)
                 print(f"Chunks (page {page.current_page}, total={page.count}):")
                 for c in page.chunks:
-                    print(f"- Chunk #{c.get('chunkNo')} ({(c.get('metadata') or {}).get('source')}): {_preview(str(c.get('pageContent') or ''))}")
+                    meta = c.get("metadata") if isinstance(c.get("metadata"), dict) else {}
+                    print(f"- Chunk #{c.get('chunkNo')} ({meta.get('source')}): {_preview(str(c.get('pageContent') or ''))}")
                 return 0
 
             if args.command == "query":
@@ -271,6 +273,8 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
 
             if args.command == "chat":
+                if not args.session_id or not args.session_id.strip():
+                    raise ValueError("--session-id must not be empty.")
                 chatflow_id = _require_id(args.chatflow_id, settings.chatflow_id, "--chatflow-id", "FLOWISE_CHATFLOW_ID")
                 print(
                     f"Flowise RAG Chat (chatflow={chatflow_id}, session={args.session_id}). "
@@ -318,9 +322,12 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
 
             if args.command == "clear-session":
+                if not args.session_id or not args.session_id.strip():
+                    raise ValueError("--session-id must not be empty.")
                 chatflow_id = _require_id(args.chatflow_id, settings.chatflow_id, "--chatflow-id", "FLOWISE_CHATFLOW_ID")
-                client.delete_chat_messages(chatflow_id, session_id=args.session_id)
-                print(f"Cleared session '{args.session_id}' on chatflow '{chatflow_id}'.")
+                session_id = args.session_id.strip()
+                client.delete_chat_messages(chatflow_id, session_id=session_id)
+                print(f"Cleared session '{session_id}' on chatflow '{chatflow_id}'.")
                 return 0
 
     except (ConfigError, UnsafePathError, FlowiseAPIError, FileNotFoundError, ValueError) as exc:

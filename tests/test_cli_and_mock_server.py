@@ -61,8 +61,43 @@ def test_cli_demo_offline_and_subcommands_end_to_end(monkeypatch, tmp_path, caps
         assert main(["messages", "--session-id", "s1"]) == 0
         assert "userMessage" in capsys.readouterr().out
 
+        # Omitting --session-id returns messages across sessions (not hardcoded "default")
+        assert main(["messages"]) == 0
+        assert "userMessage" in capsys.readouterr().out
+
+        assert main(["clear-session", "--session-id", "   "]) != 0
+        assert "session-id" in capsys.readouterr().err.lower()
+
         assert main(["clear-session", "--session-id", "s1"]) == 0
         capsys.readouterr()
+
+        # Mock server rejects invalid/oversized Content-Length cleanly with a single HTTP error
+        import socket
+
+        with socket.create_connection((srv.host, srv.port), timeout=5) as sock:
+            sock.sendall(
+                b"POST /api/v1/document-store/vectorstore/query HTTP/1.0\r\n"
+                b"Host: 127.0.0.1\r\n"
+                b"Content-Length: 20971520\r\n\r\n"
+            )
+            chunks = []
+            while True:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            raw_resp = b"".join(chunks)
+        assert raw_resp.startswith(b"HTTP/1.0 413")
+        assert raw_resp.count(b"HTTP/1.0 ") == 1
+
+        with socket.create_connection((srv.host, srv.port), timeout=5) as sock:
+            sock.sendall(
+                b"POST /api/v1/document-store/vectorstore/query HTTP/1.0\r\n"
+                b"Host: 127.0.0.1\r\n"
+                b"Content-Length: not-a-number\r\n\r\n"
+            )
+            raw_bad = sock.recv(4096)
+        assert raw_bad.startswith(b"HTTP/1.0 400")
 
         # Validation error paths
         assert main(["ask", "   "]) != 0

@@ -65,16 +65,16 @@ Mở trình duyệt tại **http://127.0.0.1:3000**, tạo tài khoản quản t
 3. Chọn **Embedding** & **Vector Store**:
    * *Chạy miễn phí bằng Ollama trên Mac:* chọn **Ollama Embeddings** với `Base URL = http://host.docker.internal:11434`, `Model = nomic-embed-text` *(nhớ bật `ollama serve` trên Mac trước)*.
    * *Chạy bằng OpenAI:* tạo Credential OpenAI trong Flowise UI, chọn **OpenAI Embeddings** (`text-embedding-3-small`).
-   * Chọn **Vector Store → Faiss**, đặt `Base Path = /root/.flowise/faiss-skyline-ollama` *(hoặc `faiss-skyline-openai`)* rồi bấm **Upsert**.
+   * Chọn **Vector Store → Faiss**, đặt `Base Path = /home/node/.flowise/faiss-skyline-ollama` *(hoặc `/home/node/.flowise/faiss-skyline-openai`)* rồi bấm **Upsert** (trạng thái store sẽ chuyển sang `UPSERTED`).
    * *(Nâng cấp production: khi cần đồng bộ tăng dần / xóa trùng tự động bằng Record Manager, bạn có thể trỏ sang cụm Qdrant hoặc Chroma riêng.)*
-4. Copy **Document Store ID** (và **Loader/Doc ID** nếu muốn cập nhật đè loader cũ) dán vào `FLOWISE_STORE_ID` và `FLOWISE_DOC_ID` trong `.env`.
+4. Copy **Document Store ID** dán vào `FLOWISE_STORE_ID` trong `.env`. Sau đó chạy `flowise-rag stores --store-id <store_id>` để lấy **Loader/Doc ID** dán vào `FLOWISE_DOC_ID` — bước này giúp lệnh `flowise-rag upsert` tái sử dụng đúng cấu hình Embeddings + FAISS bạn vừa tạo trên UI.
 
 ### Bước 3: Import Chatflow RAG sẵn có (1 click)
 1. Vào **Chatflows → Add New → bánh răng (góc phải) → Load Chatflow**.
 2. Chọn file:
-   * `flows/rag-chatflow-ollama.json` *(dùng `qwen2.5:3b` qua `http://host.docker.internal:11434`)*, hoặc
-   * `flows/rag-chatflow-openai.json` *(dùng `gpt-4o-mini`, chọn Credential OpenAI của bạn trên node `ChatOpenAI` và `OpenAI Embeddings`)*.
-3. Trên node **Document Store**, chọn `Skyline Tech Handbook`, bấm **Save**, sau đó copy **Chatflow ID** trên thanh URL dán vào `FLOWISE_CHATFLOW_ID` trong `.env`.
+   * `flows/rag-chatflow-ollama.json` *(3 node gọn: `Document Store (Vector)` + `ChatOllama` `qwen2.5:3b` qua `http://host.docker.internal:11434` → `Conversational Retrieval QA Chain`)*, hoặc
+   * `flows/rag-chatflow-openai.json` *(3 node gọn: `Document Store (Vector)` + `ChatOpenAI` `gpt-4o-mini` → `Conversational Retrieval QA Chain`; chỉ cần chọn Credential OpenAI của bạn trên node `ChatOpenAI`)*.
+3. Trên node **Document Store (Vector)** (`documentStoreVS`), chọn `Skyline Tech Handbook` (đã ở trạng thái `UPSERTED`), bấm **Save**, rồi copy **Chatflow ID** trên thanh URL dán vào `FLOWISE_CHATFLOW_ID` trong `.env`.
 
 ---
 
@@ -86,7 +86,7 @@ make ping
 make stores
 make chatflows
 
-# Bài 2: Cập nhật tài liệu tự động bằng API (kèm metadata JSON)
+# Bài 2: Cập nhật tài liệu tự động bằng API (kèm metadata JSON; cần đặt FLOWISE_DOC_ID hoặc --doc-id)
 .venv/bin/python -m flowise_rag upsert --metadata '{"dept":"hr-it","version":"2026"}'
 
 # Bài 3: Soi từng chunk Flowise đã cắt (thay <loader_id> từ `stores --store-id ...`)

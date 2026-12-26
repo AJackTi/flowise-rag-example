@@ -57,13 +57,25 @@ def test_ping_stores_chatflows_refresh_chunks_and_vector_query():
                 },
             )
         if path == "/api/v1/document-store/refresh/store-1" and request.method == "POST":
-            return httpx.Response(200, json={"numAdded": 4, "numUpdated": 2, "numSkipped": 6, "numDeleted": 0})
+            return httpx.Response(
+                200,
+                json=[
+                    {"numAdded": 3, "numUpdated": 2, "numSkipped": 4, "numDeleted": 0},
+                    {"numAdded": 1, "numUpdated": 0, "numSkipped": 2, "numDeleted": 1},
+                ],
+            )
         if path == "/api/v1/document-store/chunks/store-1/loader-1/1":
+            # Flowise v3.1.4 returns TypeORM `metadata` column as a JSON string
             return httpx.Response(
                 200,
                 json={
                     "chunks": [
-                        {"id": "c1", "chunkNo": 1, "pageContent": "15 ngày nghỉ phép", "metadata": {"source": "leave_policy.md"}}
+                        {
+                            "id": "c1",
+                            "chunkNo": 1,
+                            "pageContent": "15 ngày nghỉ phép",
+                            "metadata": '{"source":"leave_policy.md"}',
+                        }
                     ],
                     "count": 1,
                     "currentPage": 1,
@@ -96,9 +108,11 @@ def test_ping_stores_chatflows_refresh_chunks_and_vector_query():
         detail = client.get_document_store("store-1")
         assert detail.loaders[0]["id"] == "loader-1"
         ref = client.refresh_document_store("store-1")
-        assert ref.num_added == 4 and ref.num_updated == 2
+        assert ref.num_added == 4 and ref.num_updated == 2 and ref.num_deleted == 1
         page = client.list_chunks("store-1", "loader-1", page_no=1)
         assert page.count == 1 and "15 ngày" in page.chunks[0]["pageContent"]
+        assert isinstance(page.chunks[0]["metadata"], dict)
+        assert page.chunks[0]["metadata"]["source"] == "leave_policy.md"
         vq = client.query_vector_store("store-1", "nghỉ phép")
         assert vq.time_taken_ms == 18 and len(vq.docs) == 1
         flows = client.list_chatflows()
@@ -241,3 +255,54 @@ def test_errors_never_leak_bearer_token_and_sse_error_event_raises():
 
         with pytest.raises(FlowiseAPIError, match="Model key invalid"):
             client.predict_stream("flow-1", "test")
+
+
+def test_upsert_deduplicates_symlink_and_uses_deterministic_markdown_mime(tmp_path):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    f1 = docs / "leave_policy.md"
+    f1.write_text("# Leave\n15 ngay phep.\n", encoding="utf-8")
+    alias = docs / "alias.md"
+    alias.symlink_to(f1)
+
+    captured = b""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal captured
+        captured = request.content
+        return httpx.Response(200, json={"numAdded": 1, "numUpdated": 0, "numSkipped": 0, "numDeleted": 0})
+
+    with _make_client(handler) as client:
+        client.upsert_document_files("store-1", [f1, alias], base_dir=docs)
+
+    decoded = captured.decode("utf-8", errors="ignore")
+    assert decoded.count('name="files"') == 1
+    assert "Content-Type: text/markdown" in decoded
+
+
+def test_sse_edge_cases_multiline_falsy_truncated_and_blank_session_rejected():
+    standard_sse = (
+        ": keep-alive\n\n"
+        "event: token\n"
+        "data: line1\n"
+        "data: line2\n\n"
+        "event: token\n"
+        "data:  0\n\n"
+    )
+    truncated_json_sse = 'message:\ndata:{"event":"token","data":"hel\n\n'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode())
+        if body["question"] == "truncated":
+            return httpx.Response(200, text=truncated_json_sse, headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, text=standard_sse, headers={"content-type": "text/event-stream"})
+
+    with _make_client(handler) as client:
+        res = client.predict_stream("flow-1", "multiline")
+        assert res.text == "line1\nline2 0"
+
+        with pytest.raises(FlowiseAPIError, match="SSE"):
+            client.predict_stream("flow-1", "truncated")
+
+        with pytest.raises(ValueError, match="session_id"):
+            client.delete_chat_messages("flow-1", session_id="   ")

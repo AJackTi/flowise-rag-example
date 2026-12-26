@@ -137,11 +137,19 @@ class MockFlowiseServer:
             def log_message(self, format: str, *args: Any) -> None:
                 return  # Keep CLI/test output clean
 
-            def _read_body(self) -> bytes:
-                length = int(self.headers.get("Content-Length") or 0)
+            def _read_body(self) -> bytes | None:
+                raw_len = self.headers.get("Content-Length") or "0"
+                try:
+                    length = int(raw_len)
+                except ValueError:
+                    self._send_json(400, {"message": "Invalid Content-Length header"})
+                    return None
+                if length < 0:
+                    self._send_json(400, {"message": "Negative Content-Length header"})
+                    return None
                 if length > _MAX_REQUEST_BYTES:
                     self._send_json(413, {"message": "Payload too large"})
-                    return b""
+                    return None
                 return self.rfile.read(length) if length > 0 else b""
 
             def _send_json(self, code: int, payload: Any) -> None:
@@ -209,7 +217,14 @@ class MockFlowiseServer:
                     with state.lock:
                         page_size = 10
                         start = (page_no - 1) * page_size
-                        slice_chunks = state.chunks[start : start + page_size]
+                        # Mirror Flowise v3.1.4 TypeORM chunk response where metadata is a JSON string
+                        slice_chunks = [
+                            {
+                                **c,
+                                "metadata": json.dumps(c["metadata"], ensure_ascii=False),
+                            }
+                            for c in state.chunks[start : start + page_size]
+                        ]
                         total = len(state.chunks)
                     self._send_json(
                         200,
@@ -230,9 +245,12 @@ class MockFlowiseServer:
                     )
                     return
                 if path == f"/api/v1/chatmessage/{state.chatflow_id}":
-                    sid = (params.get("sessionId") or ["default"])[0]
+                    sid = (params.get("sessionId") or [None])[0]
                     with state.lock:
-                        msgs = list(state.messages.get(sid, []))
+                        if sid:
+                            msgs = list(state.messages.get(sid, []))
+                        else:
+                            msgs = [m for session_msgs in state.messages.values() for m in session_msgs]
                     self._send_json(200, msgs)
                     return
                 self._send_json(404, {"message": f"Unknown endpoint: {path}"})
@@ -256,6 +274,8 @@ class MockFlowiseServer:
                 parsed = urlparse(self.path)
                 path = unquote(parsed.path)
                 body = self._read_body()
+                if body is None:
+                    return
 
                 if path == f"/api/v1/document-store/upsert/{state.store_id}":
                     ctype = self.headers.get("Content-Type", "")
@@ -277,7 +297,7 @@ class MockFlowiseServer:
                         count = len(state.chunks)
                     self._send_json(
                         200,
-                        {"numAdded": 0, "numUpdated": count, "numSkipped": 0, "numDeleted": 0},
+                        [{"numAdded": 0, "numUpdated": count, "numSkipped": 0, "numDeleted": 0}],
                     )
                     return
 

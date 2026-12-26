@@ -1,19 +1,19 @@
 {
-  "description": "Skyline Tech Visual RAG Chatflow using Flowise Document Store + FAISS + OpenAI (configure API key via Flowise Credentials)",
+  "description": "Skyline Tech Visual RAG Chatflow using Flowise Document Store (Vector) + OpenAI (configure API key via Flowise Credentials)",
   "nodes": [
     {
-      "id": "documentStore_0",
+      "id": "documentStoreVS_0",
       "type": "customNode",
-      "position": { "x": 120, "y": 80 },
+      "position": { "x": 140, "y": 140 },
       "data": {
-        "id": "documentStore_0",
-        "label": "Document Store",
+        "id": "documentStoreVS_0",
+        "label": "Document Store (Vector)",
         "version": 1,
-        "name": "documentStore",
-        "type": "Document",
-        "baseClasses": ["Document"],
-        "category": "Document Loaders",
-        "description": "Select your Skyline Tech Document Store after creating it in Document Stores",
+        "name": "documentStoreVS",
+        "type": "DocumentStoreVS",
+        "baseClasses": ["DocumentStoreVS"],
+        "category": "Vector Stores",
+        "description": "Select your UPSERTED Skyline Tech Document Store (configured with FAISS + OpenAI Embeddings in Document Stores)",
         "inputParams": [
           {
             "label": "Select Store",
@@ -33,102 +33,16 @@
             "type": "options",
             "options": [
               {
-                "id": "documentStore_0-output-document-Document|json",
-                "name": "document",
-                "label": "Document",
-                "type": "Document | json"
-              }
-            ],
-            "default": "document"
-          }
-        ],
-        "outputs": {
-          "output": "document"
-        }
-      }
-    },
-    {
-      "id": "openAIEmbeddings_0",
-      "type": "customNode",
-      "position": { "x": 120, "y": 320 },
-      "data": {
-        "id": "openAIEmbeddings_0",
-        "label": "OpenAI Embeddings",
-        "version": 4,
-        "name": "openAIEmbeddings",
-        "type": "OpenAIEmbeddings",
-        "baseClasses": ["OpenAIEmbeddings", "Embeddings"],
-        "category": "Embeddings",
-        "description": "Select your OpenAI API credential inside Flowise UI (never embed keys in JSON)",
-        "inputParams": [
-          { "label": "Connect Credential", "name": "credential", "type": "credential" },
-          { "label": "Model Name", "name": "modelName", "type": "string" }
-        ],
-        "inputAnchors": [],
-        "inputs": {
-          "modelName": "text-embedding-3-small"
-        },
-        "outputAnchors": [
-          {
-            "id": "openAIEmbeddings_0-output-openAIEmbeddings-OpenAIEmbeddings|Embeddings",
-            "name": "openAIEmbeddings",
-            "label": "OpenAIEmbeddings",
-            "type": "OpenAIEmbeddings | Embeddings"
-          }
-        ],
-        "outputs": {}
-      }
-    },
-    {
-      "id": "faiss_0",
-      "type": "customNode",
-      "position": { "x": 520, "y": 180 },
-      "data": {
-        "id": "faiss_0",
-        "label": "Faiss",
-        "version": 1,
-        "name": "faiss",
-        "type": "Faiss",
-        "baseClasses": ["Faiss", "VectorStoreRetriever", "BaseRetriever"],
-        "category": "Vector Stores",
-        "description": "Local persisted FAISS index stored in /root/.flowise/faiss-skyline-openai",
-        "inputParams": [
-          { "label": "Base Path to load", "name": "basePath", "type": "string" },
-          { "label": "Top K", "name": "topK", "type": "number" }
-        ],
-        "inputAnchors": [
-          {
-            "label": "Document",
-            "name": "document",
-            "type": "Document",
-            "list": true,
-            "optional": true,
-            "id": "faiss_0-input-document-Document"
-          },
-          {
-            "label": "Embeddings",
-            "name": "embeddings",
-            "type": "Embeddings",
-            "id": "faiss_0-input-embeddings-Embeddings"
-          }
-        ],
-        "inputs": {
-          "document": "{{documentStore_0.data.instance}}",
-          "embeddings": "{{openAIEmbeddings_0.data.instance}}",
-          "basePath": "/root/.flowise/faiss-skyline-openai",
-          "topK": 4
-        },
-        "outputAnchors": [
-          {
-            "name": "output",
-            "label": "Output",
-            "type": "options",
-            "options": [
-              {
-                "id": "faiss_0-output-retriever-Faiss|VectorStoreRetriever|BaseRetriever",
+                "id": "documentStoreVS_0-output-retriever-BaseRetriever",
                 "name": "retriever",
-                "label": "Faiss Retriever",
-                "type": "Faiss | VectorStoreRetriever | BaseRetriever"
+                "label": "Retriever",
+                "type": "BaseRetriever"
+              },
+              {
+                "id": "documentStoreVS_0-output-vectorStore-VectorStore",
+                "name": "vectorStore",
+                "label": "Vector Store",
+                "type": "VectorStore"
               }
             ],
             "default": "retriever"
@@ -142,7 +56,7 @@
     {
       "id": "chatOpenAI_0",
       "type": "customNode",
-      "position": { "x": 520, "y": 540 },
+      "position": { "x": 140, "y": 420 },
       "data": {
         "id": "chatOpenAI_0",
         "label": "ChatOpenAI",
@@ -151,7 +65,7 @@
         "type": "ChatOpenAI",
         "baseClasses": ["ChatOpenAI", "BaseChatModel", "BaseLanguageModel"],
         "category": "Chat Models",
-        "description": "Select your OpenAI API credential inside Flowise UI",
+        "description": "Select your OpenAI API credential inside Flowise UI (never embed keys in JSON)",
         "inputParams": [
           { "label": "Connect Credential", "name": "credential", "type": "credential" },
           { "label": "Model Name", "name": "modelName", "type": "string" },
@@ -176,7 +90,7 @@
     {
       "id": "conversationalRetrievalQAChain_0",
       "type": "customNode",
-      "position": { "x": 960, "y": 320 },
+      "position": { "x": 620, "y": 260 },
       "data": {
         "id": "conversationalRetrievalQAChain_0",
         "label": "Conversational Retrieval QA Chain",
@@ -206,7 +120,7 @@
         ],
         "inputs": {
           "model": "{{chatOpenAI_0.data.instance}}",
-          "vectorStoreRetriever": "{{faiss_0.data.instance}}",
+          "vectorStoreRetriever": "{{documentStoreVS_0.data.instance}}",
           "returnSourceDocuments": true,
           "systemMessagePrompt": "Bạn là trợ lý nội bộ Skyline Tech. Chỉ trả lời dựa trên ngữ cảnh được truy xuất. Nếu tài liệu không có thông tin, hãy nói rõ rằng không tìm thấy trong sổ tay nội bộ."
         },
@@ -224,28 +138,12 @@
   ],
   "edges": [
     {
-      "source": "documentStore_0",
-      "sourceHandle": "documentStore_0-output-document-Document|json",
-      "target": "faiss_0",
-      "targetHandle": "faiss_0-input-document-Document",
-      "type": "buttonedge",
-      "id": "edge-docstore-faiss"
-    },
-    {
-      "source": "openAIEmbeddings_0",
-      "sourceHandle": "openAIEmbeddings_0-output-openAIEmbeddings-OpenAIEmbeddings|Embeddings",
-      "target": "faiss_0",
-      "targetHandle": "faiss_0-input-embeddings-Embeddings",
-      "type": "buttonedge",
-      "id": "edge-embed-faiss"
-    },
-    {
-      "source": "faiss_0",
-      "sourceHandle": "faiss_0-output-retriever-Faiss|VectorStoreRetriever|BaseRetriever",
+      "source": "documentStoreVS_0",
+      "sourceHandle": "documentStoreVS_0-output-retriever-BaseRetriever",
       "target": "conversationalRetrievalQAChain_0",
       "targetHandle": "conversationalRetrievalQAChain_0-input-vectorStoreRetriever-BaseRetriever",
       "type": "buttonedge",
-      "id": "edge-faiss-chain"
+      "id": "edge-docstorevs-chain"
     },
     {
       "source": "chatOpenAI_0",
