@@ -1,122 +1,124 @@
+> 🌐 **Language:** **English** | [Tiếng Việt](README.vi.md)
+
 # Flowise v3.1.4 Visual RAG Example (`flowise-rag-example`)
 
-> **Dự án #3 / 8 trong lộ trình học thực chiến RAG (mỗi thư viện một repo độc lập):**
-> Học mô hình **Visual Low-Code RAG + REST/SSE API** với **Flowise v3.1.4** — tách biệt **Document Stores** (nạp tài liệu, chia chunk, lưu FAISS) với **Chatflows** (truy xuất, hội thoại có bộ nhớ phiên, xuất REST/SSE API), chạy chỉ bằng **1 container Docker nhẹ (~400–700 MB RAM)** trên Mac 16 GB RAM và có sẵn **chế độ demo offline** không cần Docker để test nhanh toàn bộ luồng API.
+> **Project #3 / 8 in the hands-on RAG Mastery Series (one standalone repo per framework):**
+> Learn **Visual Low-Code RAG + REST/SSE API** with **Flowise v3.1.4** — decoupling **Document Stores** (loading, chunking, FAISS indexing) from **Chatflows** (retrieval, conversational memory, REST/SSE API). Runs in **1 lightweight Docker container (~400–700 MB RAM)** on a 16 GB laptop and includes an **offline mock-server demo** so you can explore the entire API lifecycle before pulling Docker.
 
 ```text
 data/docs/*.md (Skyline Tech Handbook)
    │
-   ▼  UI Document Stores  HOẶC  POST /api/v1/document-store/upsert/{storeId}
+   ▼  UI Document Stores   OR   POST /api/v1/document-store/upsert/{storeId}
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ Flowise Document Store (Text File -> Recursive Splitter -> FAISS)       │
-│  • Soi từng chunk qua UI hoặc GET /document-store/chunks/{store}/{doc}  │
-│  • Debug retrieval thuần: POST /document-store/vectorstore/query        │
+│  • Inspect chunks via UI or GET /document-store/chunks/{store}/{doc}    │
+│  • Debug raw retrieval: POST /document-store/vectorstore/query          │
 └────────────────────────────────────┬────────────────────────────────────┘
                                      ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ Flowise RAG Chatflow (flows/rag-chatflow-{ollama,openai}.json)          │
-│  Document Store -> FAISS Retriever -> Conversational Retrieval QA Chain │
+│  Document Store (Vector) -> Conversational Retrieval QA Chain           │
 └────────────────────────────────────┬────────────────────────────────────┘
                                      ▼
-  POST /api/v1/prediction/{chatflowId} (JSON hoặc SSE streaming + sourceDocuments)
+  POST /api/v1/prediction/{chatflowId} (JSON or SSE streaming + sourceDocuments)
   GET / DELETE /api/v1/chatmessage/{chatflowId}?sessionId=...
 ```
 
 ---
 
-## 1. Năm điểm cốt lõi của Flowise RAG bạn sẽ nắm vững
+## 1. Five Core Flowise RAG Concepts You Will Master
 
-1. **Tách Document Store khỏi Chatflow:** Thay vì nhồi bước load/split/embed vào cùng luồng chat, Flowise v3 quản lý tri thức tập trung ở **Document Store** — cho phép xem trước từng chunk, cập nhật qua API mà không phải đụng vào Chatflow, và tái sử dụng một kho tri thức cho nhiều chatbot.
-2. **Debug retrieval độc lập với LLM (`/vectorstore/query`):** Gọi trực tiếp `flowise-rag query "..."` để kiểm tra xem FAISS trả về đúng đoạn tài liệu chưa trước khi đổ lỗi cho LLM trả lời sai.
-3. **Import Chatflow bằng JSON (1-click):** Hai file mẫu sẵn có [flows/rag-chatflow-ollama.json](flows/rag-chatflow-ollama.json) và [flows/rag-chatflow-openai.json](flows/rag-chatflow-openai.json) dựng sẵn luồng `Document Store → FAISS → Conversational Retrieval QA Chain` có bật `returnSourceDocuments: true`.
-4. **Streaming SSE thật của Flowise v3.1.4:** Flowise đóng gói SSE theo định dạng `message:\ndata:{"event":"token"|"sourceDocuments"|"metadata"|"end"|"error","data":...}\n\n` — client trong `src/flowise_rag/client.py` xử lý trọn vẹn cả token lẫn danh sách nguồn trích dẫn `sourceDocuments`.
-5. **Quản lý bộ nhớ hội thoại qua `overrideConfig.sessionId`:** Giữ mạch chat nhiều lượt phía server và xem/xóa lịch sử phiên qua `/api/v1/chatmessage/{chatflowId}`.
+1. **Decoupling Document Stores from Chatflows:** Instead of mixing ingestion into the chat graph, Flowise v3 centralizes knowledge inside **Document Stores** — letting you preview chunks, automate API upserts independently, and reuse one knowledge base across multiple chatbots.
+2. **LLM-Free Retrieval Debugging (`/vectorstore/query`):** Run `flowise-rag query "..."` to verify FAISS returns the right passages before tuning prompts or blaming the LLM.
+3. **One-Click JSON Chatflow Import:** Ready-to-import templates [flows/rag-chatflow-ollama.json](flows/rag-chatflow-ollama.json) and [flows/rag-chatflow-openai.json](flows/rag-chatflow-openai.json) wire the clean 3-node Flowise v3 flow (`Document Store (Vector)` + LLM → `Conversational Retrieval QA Chain`) with `returnSourceDocuments: true`.
+4. **Native Flowise v3.1.4 SSE Streaming:** Flowise wraps Server-Sent Events as `message:\ndata:{"event":"token"|"sourceDocuments"|"metadata"|"end"|"error","data":...}\n\n` — `src/flowise_rag/client.py` streams tokens cleanly while capturing `sourceDocuments` and session metadata.
+5. **Server-Side Session Memory (`overrideConfig.sessionId`):** Maintain multi-turn context server-side and inspect or clear session history via `/api/v1/chatmessage/{chatflowId}`.
 
 ---
 
-## 2. Chạy thử ngay trong 5 giây (chế độ Offline — chưa cần bật Docker)
+## 2. Try It in 5 Seconds (Offline Mode — Zero Docker Needed)
 
 ```bash
-# 1. Cài .venv cực nhẹ (chỉ httpx + python-dotenv, ~30 MB)
+# 1. Create a minimal .venv (httpx + python-dotenv only, ~30 MB)
 make setup
 
-# 2. Chạy trọn bộ 7 bước API (ping -> stores -> upsert -> chunks -> query -> SSE ask -> clear session)
+# 2. Run the full 7-step API lifecycle (ping -> stores -> upsert -> chunks -> query -> SSE ask -> clear session)
 make demo-offline
 ```
 
-`make demo-offline` tự mở một server giả lập Flowise v3.1.4 ngay trên cổng loopback `127.0.0.1` tạm thời, chạy đủ 7 bước với 4 tài liệu trong `data/docs/` rồi tự tắt sạch.
+`make demo-offline` launches an ephemeral Flowise v3.1.4 simulator bound strictly to `127.0.0.1`, exercises all 7 API steps against `data/docs/`, and shuts down automatically.
 
 ---
 
-## 3. Triển khai Flowise thật trên máy cá nhân (Docker Compose 1 container)
+## 3. Running Real Flowise Locally (Single-Container Docker Compose)
 
-### Bước 1: Khởi động Flowise trên loopback `127.0.0.1:3000`
+### Step 1: Start Flowise on Loopback `127.0.0.1:3000`
 ```bash
 cp .env.example .env
 make up
 ```
-*(Hoặc nếu không dùng Docker, bạn có thể chạy trực tiếp bằng Node.js: `npx flowise start`.)*
+*(Or run natively with Node.js: `npx flowise start` — when running natively outside Docker, point Ollama nodes to `http://127.0.0.1:11434` instead of `http://host.docker.internal:11434`.)*
 
-Mở trình duyệt tại **http://127.0.0.1:3000**, tạo tài khoản quản trị ban đầu, sau đó vào **Settings → API Keys** để tạo API key và dán vào `FLOWISE_API_KEY` trong `.env`.
+Open **http://127.0.0.1:3000**, create your initial admin account, then go to **Settings → API Keys**, generate a key, and paste it into `FLOWISE_API_KEY` inside `.env`.
 
-### Bước 2: Tạo Document Store (FAISS lưu trong `./flowise-data`)
-1. Vào mục **Document Stores → Add New**, đặt tên `Skyline Tech Handbook`.
-2. Thêm **Document Loader → Text File**, tải 4 file trong `data/docs/` (`leave_policy.md`, `expense_guide.md`, `it_support.md`, `remote_work.md`), chọn **Recursive Character Text Splitter** (`chunkSize=500`, `chunkOverlap=80`).
-3. Chọn **Embedding** & **Vector Store**:
-   * *Chạy miễn phí bằng Ollama trên Mac:* chọn **Ollama Embeddings** với `Base URL = http://host.docker.internal:11434`, `Model = nomic-embed-text` *(nhớ bật `ollama serve` trên Mac trước)*.
-   * *Chạy bằng OpenAI:* tạo Credential OpenAI trong Flowise UI, chọn **OpenAI Embeddings** (`text-embedding-3-small`).
-   * Chọn **Vector Store → Faiss**, đặt `Base Path = /home/node/.flowise/faiss-skyline-ollama` *(hoặc `/home/node/.flowise/faiss-skyline-openai`)* rồi bấm **Upsert** (trạng thái store sẽ chuyển sang `UPSERTED`).
-   * *(Nâng cấp production: khi cần đồng bộ tăng dần / xóa trùng tự động bằng Record Manager, bạn có thể trỏ sang cụm Qdrant hoặc Chroma riêng.)*
-4. Copy **Document Store ID** dán vào `FLOWISE_STORE_ID` trong `.env`. Sau đó chạy `flowise-rag stores --store-id <store_id>` để lấy **Loader/Doc ID** dán vào `FLOWISE_DOC_ID` — bước này giúp lệnh `flowise-rag upsert` tái sử dụng đúng cấu hình Embeddings + FAISS bạn vừa tạo trên UI.
+### Step 2: Create a Document Store (FAISS persisted in `./flowise-data`)
+1. Go to **Document Stores → Add New** and name it `Skyline Tech Handbook`.
+2. Add **Document Loader → Text File**, upload the 4 files from `data/docs/` (`leave_policy.md`, `expense_guide.md`, `it_support.md`, `remote_work.md`), and configure **Recursive Character Text Splitter** (`chunkSize=500`, `chunkOverlap=80`).
+3. Configure **Embeddings** & **Vector Store**:
+   * *Free local Ollama on macOS:* choose **Ollama Embeddings** (`Base URL = http://host.docker.internal:11434`, `Model = nomic-embed-text`; start `ollama serve` on the host first).
+   * *OpenAI:* create an OpenAI credential in Flowise UI and select **OpenAI Embeddings** (`text-embedding-3-small`).
+   * Choose **Vector Store → Faiss**, set `Base Path = /home/node/.flowise/faiss-skyline-ollama` *(or `/home/node/.flowise/faiss-skyline-openai`)*, and click **Upsert** (store status becomes `UPSERTED`).
+   * *(Production tip: for incremental deduplication with a Record Manager, point to a dedicated Qdrant or Chroma service.)*
+4. Copy the **Document Store ID** into `FLOWISE_STORE_ID` in `.env`, then run `flowise-rag stores --store-id <store_id>` to copy the **Loader/Doc ID** into `FLOWISE_DOC_ID` so `flowise-rag upsert` reuses your configured Embeddings + FAISS store.
 
-### Bước 3: Import Chatflow RAG sẵn có (1 click)
-1. Vào **Chatflows → Add New → bánh răng (góc phải) → Load Chatflow**.
-2. Chọn file:
-   * `flows/rag-chatflow-ollama.json` *(3 node gọn: `Document Store (Vector)` + `ChatOllama` `qwen2.5:3b` qua `http://host.docker.internal:11434` → `Conversational Retrieval QA Chain`)*, hoặc
-   * `flows/rag-chatflow-openai.json` *(3 node gọn: `Document Store (Vector)` + `ChatOpenAI` `gpt-4o-mini` → `Conversational Retrieval QA Chain`; chỉ cần chọn Credential OpenAI của bạn trên node `ChatOpenAI`)*.
-3. Trên node **Document Store (Vector)** (`documentStoreVS`), chọn `Skyline Tech Handbook` (đã ở trạng thái `UPSERTED`), bấm **Save**, rồi copy **Chatflow ID** trên thanh URL dán vào `FLOWISE_CHATFLOW_ID` trong `.env`.
+### Step 3: Import a Ready-Made RAG Chatflow (1 Click)
+1. Go to **Chatflows → Add New → gear icon (top right) → Load Chatflow**.
+2. Choose:
+   * `flows/rag-chatflow-ollama.json` *(3 nodes: `Document Store (Vector)` + `ChatOllama` `qwen2.5:3b` via `http://host.docker.internal:11434` → `Conversational Retrieval QA Chain`)*, or
+   * `flows/rag-chatflow-openai.json` *(3 nodes: `Document Store (Vector)` + `ChatOpenAI` `gpt-4o-mini` → `Conversational Retrieval QA Chain`; attach your OpenAI credential on `ChatOpenAI`)*.
+3. On the **Document Store (Vector)** (`documentStoreVS`) node, select `Skyline Tech Handbook` (`UPSERTED`), click **Save**, and copy the **Chatflow ID** from the browser URL into `FLOWISE_CHATFLOW_ID` in `.env`.
 
 ---
 
-## 4. Năm bài thực hành qua CLI với Flowise thật
+## 4. Five CLI Labs Against Live Flowise
 
 ```bash
-# Bài 1: Kiểm tra server & liệt kê Document Store / Chatflow
+# Lab 1: Verify health & inspect Document Stores / Chatflows
 make ping
 make stores
 make chatflows
 
-# Bài 2: Cập nhật tài liệu tự động bằng API (kèm metadata JSON; cần đặt FLOWISE_DOC_ID hoặc --doc-id)
+# Lab 2: Automate document upserts via API (with JSON metadata; set FLOWISE_DOC_ID or --doc-id)
 .venv/bin/python -m flowise_rag upsert --metadata '{"dept":"hr-it","version":"2026"}'
 
-# Bài 3: Soi từng chunk Flowise đã cắt (thay <loader_id> từ `stores --store-id ...`)
+# Lab 3: Inspect parsed chunks (replace <loader_id> from `stores --store-id ...`)
 .venv/bin/python -m flowise_rag chunks --file-id <loader_id> --page 1
 
-# Bài 4: Debug truy xuất vector thuần (không gọi LLM)
-.venv/bin/python -m flowise_rag query "ngân sách học tập EXP-LEARN là bao nhiêu?"
+# Lab 4: Debug raw vector retrieval without calling an LLM
+.venv/bin/python -m flowise_rag query "What is the annual EXP-LEARN training budget?"
 
-# Bài 5: Hỏi đáp RAG có SSE streaming + sourceDocuments & quản lý lịch sử phiên
-.venv/bin/python -m flowise_rag ask "Nhân viên chính thức có bao nhiêu ngày phép năm?" --session-id s1 --stream
+# Lab 5: Stream RAG predictions (SSE) with sourceDocuments & manage session history
+.venv/bin/python -m flowise_rag ask "How many annual leave days do full-time employees get?" --session-id s1 --stream
 .venv/bin/python -m flowise_rag messages --session-id s1
 .venv/bin/python -m flowise_rag clear-session --session-id s1
 ```
 
 ---
 
-## 5. Kiểm thử & Lưu ý bảo mật
+## 5. Testing & Security Practices
 
 ```bash
 make test
 ```
 
-* `docker-compose.yml` ghim phiên bản `flowiseai/flowise:3.1.4` và **chỉ bind `127.0.0.1:3000:3000`**, không mở cổng ra mạng LAN.
-* Không lưu API key trong `.env.example`, `docker-compose.yml` hay `flows/*.json`; `FlowiseAPIError` tự động che Bearer token (`[REDACTED]`).
-* Upload multipart kiểm tra ranh giới thư mục (`Path.resolve().is_relative_to`), chống trùng symlink nội bộ, giới hạn kích thước file (10 MB) và không cho trộn `.pdf` với `.md`/`.txt` trong cùng một loader batch.
+* `docker-compose.yml` pins `flowiseai/flowise:3.1.4` and binds strictly to **`127.0.0.1:3000:3000`** (never exposed to LAN).
+* Zero API keys in `.env.example`, `docker-compose.yml`, or `flows/*.json`; `FlowiseAPIError` automatically redacts Bearer tokens (`[REDACTED]`).
+* Multipart uploads enforce directory containment (`Path.resolve().is_relative_to`), symlink deduplication, 10 MB size limit, and single-loader-family validation (no mixing `.pdf` with `.md`/`.txt`).
 
 ---
 
-## 6. Tham chiếu chính thức từ Flowise
+## 6. Official References & Next Project
 
-* **Mã nguồn chính thức Flowise:** [FlowiseAI/Flowise](https://github.com/FlowiseAI/Flowise)
-* **Tài liệu chính thức Flowise (Document Stores & API):** [Flowise Docs](https://docs.flowiseai.com/)
-* **Dự án tiếp theo trong lộ trình (#4/8):** `anythingllm-rag-example` — Private RAG Workspace 1 container Docker & Developer REST API.
+* **Official Flowise Repository:** [FlowiseAI/Flowise](https://github.com/FlowiseAI/Flowise)
+* **Official Flowise Documentation:** [Flowise Docs](https://docs.flowiseai.com/)
+* **Next in series (#4/8):** [anythingllm-rag-example](https://github.com/AJackTi/anythingllm-rag-example) — single-container Private RAG Workspace + Embedded LanceDB & Developer REST API.
